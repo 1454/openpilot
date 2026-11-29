@@ -77,6 +77,12 @@ SIERRA_CENTER_TO_FRONT_RATIO = 0.75
 SIERRA_ACTUATOR_DELAY = 0.27
 SIERRA_MIN_STEER_SPEED = -1.0
 SIERRA_MAX_LATERAL_ACCEL = 3.5
+GM1500_MASS_KG = 2450.0 + 136.0
+GM1500_STOP_ACCEL = -0.37
+GM1500_LONG_DELAY = 0.5
+GM1500_KI_BP = [2.0, 5.0, 10.0, 40.0 * CV.KPH_TO_MS, 60.0 * CV.KPH_TO_MS, 25.0]
+GM1500_KI_V = [0.2, 0.02, 0.005, 0.05, 0.05, 0.001875]
+GM1500_DEFAULT_WEIGHT_LB = 6250.0
 
 
 class Controls:
@@ -278,6 +284,7 @@ class Controls:
     if not hasattr(self, '_sierra_override_frame'):
       self._sierra_override_frame = -100
       self._sierra_lateral = False
+      self._gm1500_tune = False
       self._center_to_front_ratio = 0.0
       self._gas_vehicle_mass_kg = 0.0
       self._custom_steer_ratio = False
@@ -294,6 +301,7 @@ class Controls:
           safe = False
       if params is None or safe:
         self._sierra_lateral = False
+        self._gm1500_tune = False
         self._center_to_front_ratio = 0.0
         self._gas_vehicle_mass_kg = 0.0
         self._custom_steer_ratio = False
@@ -303,6 +311,10 @@ class Controls:
           self._sierra_lateral = bool(is_silverado and params.get_bool("SierraLateral"))
         except Exception:
           self._sierra_lateral = False
+        try:
+          self._gm1500_tune = bool(is_silverado and params.get_bool("Gm1500Tune"))
+        except Exception:
+          self._gm1500_tune = False
         try:
           self._center_to_front_ratio = float(params.get_float("CenterToFrontRatio", default=0.0))
         except Exception:
@@ -331,9 +343,10 @@ class Controls:
     stock_ratio = stock_aF / self.CP.wheelbase if self.CP.wheelbase > 0.5 else 0.5
 
     ratio = self._center_to_front_ratio
-    if 0.2 < ratio < 0.9 and not (self._sierra_lateral and abs(ratio - stock_ratio) < 1e-4):
+    lateral_geometry = self._sierra_lateral or self._gm1500_tune
+    if 0.2 < ratio < 0.9 and not (lateral_geometry and abs(ratio - stock_ratio) < 1e-4):
       center = self.CP.wheelbase * ratio
-    elif self._sierra_lateral:
+    elif lateral_geometry:
       center = self.CP.wheelbase * SIERRA_CENTER_TO_FRONT_RATIO
     else:
       center = stock_aF
@@ -342,6 +355,9 @@ class Controls:
     if self.CP.carFingerprint in (GM_CAR.CHEVROLET_SILVERADO, GM_CAR.CHEVROLET_SILVERADO_CC):
       if 200.0 < self._gas_vehicle_mass_kg < 20000.0:
         mass = self._gas_vehicle_mass_kg
+      default_kg = GM1500_DEFAULT_WEIGHT_LB * CV.LB_TO_KG
+      if self._gm1500_tune and (self._gas_vehicle_mass_kg == 0.0 or abs(self._gas_vehicle_mass_kg - default_kg) < 1.0):
+        mass = GM1500_MASS_KG
     key = (round(center, 4), round(mass, 1))
     if key != getattr(self, "_vehicle_override_key", None):
       self._vehicle_override_key = key
@@ -356,7 +372,34 @@ class Controls:
         self.VM.aR = self.CP.wheelbase - center
         self.VM.cF_orig, self.VM.cR_orig = scale_tire_stiffness(
           mass, self.CP.wheelbase, center, self.CP.tireStiffnessFactor)
+    self._apply_gm1500_long()
     return self._sierra_lateral
+
+  def _apply_gm1500_long(self):
+    if not hasattr(self, "_stock_gm_long"):
+      tuning = self.CP.longitudinalTuning
+      self._stock_gm_long = (
+        float(self.CP.stopAccel), float(self.CP.longitudinalActuatorDelay),
+        list(tuning.kiBP), list(tuning.kiV),
+      )
+    stop, delay, bp, values = self._stock_gm_long
+    if getattr(self, "_gm1500_long_applied", None) == bool(self._gm1500_tune):
+      return
+    if self._gm1500_tune:
+      self.CP.stopAccel = GM1500_STOP_ACCEL
+      self.CP.longitudinalActuatorDelay = GM1500_LONG_DELAY
+      self.CP.longitudinalTuning.kiBP = GM1500_KI_BP
+      self.CP.longitudinalTuning.kiV = GM1500_KI_V
+    else:
+      self.CP.stopAccel = stop
+      self.CP.longitudinalActuatorDelay = delay
+      self.CP.longitudinalTuning.kiBP = bp
+      self.CP.longitudinalTuning.kiV = values
+    loc = getattr(self, "LoC", None)
+    extension = getattr(loc, "extension", None) if loc is not None else None
+    if loc is not None and (extension is None or getattr(extension, "ki", None) is None):
+      loc.pid._k_i = (list(self.CP.longitudinalTuning.kiBP), list(self.CP.longitudinalTuning.kiV))
+    self._gm1500_long_applied = bool(self._gm1500_tune)
 
   def state_control(self, *, lane_centering: LaneCenteringRequest | None = None):
     cycle_timing = getattr(self, 'control_cycle_timing', None)
@@ -390,7 +433,11 @@ class Controls:
     x = max(lp.stiffnessFactor, 0.1)
     sr = max(lp.steerRatio, 0.1)
     sierra_lateral = self._refresh_sierra_and_vehicle_overrides()
-    if sierra_lateral and not getattr(self, '_custom_steer_ratio', False):
+    lateral_geometry = sierra_lateral or getattr(self, '_gm1500_tune', False)
+    if hasattr(self, "CI"):
+      self.CI.gm1500_tune = bool(getattr(self, '_gm1500_tune', False))
+      self.CI.sierra_siglin_scale = lateral_geometry
+    if lateral_geometry and not getattr(self, '_custom_steer_ratio', False):
       sr = SIERRA_STEER_RATIO
     torque_extension = getattr(self.LaC, 'starpilot_extension', None)
     if torque_extension is not None:
@@ -423,7 +470,7 @@ class Controls:
     CC.enabled = self.sm['selfdriveState'].enabled
 
     # Check which actuators can be enabled
-    min_steer_speed = SIERRA_MIN_STEER_SPEED if sierra_lateral else self.CP.minSteerSpeed
+    min_steer_speed = SIERRA_MIN_STEER_SPEED if lateral_geometry else self.CP.minSteerSpeed
     standstill = abs(CS.vEgo) <= max(min_steer_speed, 0.3) or CS.standstill
     lateral_requested = self.sm['selfdriveState'].enabled and self.sm['selfdriveState'].active
     CC.latActive = ordinary_lateral_requested(self.sm['selfdriveState'].active, CS, self.CP)
@@ -706,10 +753,11 @@ class Controls:
     lat_delay = self.sm["lateralDelay"].lateralDelay + LAT_SMOOTH_SECONDS + subaru_smooth_seconds(CS.vEgo, control_maximum(self)) + kona_tau
     if getattr(self, "volkswagen_smoothing", None) is not None:
       lat_delay += self.volkswagen_smoothing.seconds(int(self.sm.logMonoTime["modelV2"]), time.monotonic_ns())
-    if sierra_lateral and not getattr(self, '_custom_steer_delay', False):
+    if lateral_geometry and not getattr(self, '_custom_steer_delay', False):
       lat_delay = (SIERRA_ACTUATOR_DELAY + 0.2) + LAT_SMOOTH_SECONDS
     if hasattr(self, "CI"):
-      self.CI.sierra_siglin_scale = sierra_lateral
+      self.CI.gm1500_tune = bool(getattr(self, '_gm1500_tune', False))
+      self.CI.sierra_siglin_scale = lateral_geometry
     if hasattr(self, "LaC"):
       self.LaC.sierra_lateral = sierra_lateral
 

@@ -30,6 +30,7 @@ TOGGLE_KEYS = (
   "LaneChangeFreshSignal",
   "RoadEdgeLaneAssist",
   "SierraLateral",
+  "Gm1500Tune",
 )
 NUMERIC_KEYS = (
   "GasTireRadius",
@@ -102,9 +103,21 @@ class AddedControlsFeature:
         return center / wb
     return 0.5
 
-  def _sierra_enabled(self) -> bool:
-    raw, readable = read_saved(self.owner.params, "SierraLateral", 8)
+  def _flag_on(self, key: str) -> bool:
+    raw, readable = read_saved(self.owner.params, key, 8)
     return bool(readable and raw == b"1" and self._is_silverado())
+
+  def _sierra_enabled(self) -> bool:
+    return self._flag_on("SierraLateral")
+
+  def _lateral_geometry_enabled(self) -> bool:
+    return self._sierra_enabled() or self._flag_on("Gm1500Tune")
+
+  def _center_dependencies(self):
+    return (
+      ("SierraLateral", read_saved(self.owner.params, "SierraLateral", 8)[0]),
+      ("Gm1500Tune", read_saved(self.owner.params, "Gm1500Tune", 8)[0]),
+    )
 
   def _stock_display_number(self, key: str) -> float:
     wb = self._wheelbase()
@@ -113,7 +126,7 @@ class AddedControlsFeature:
     if key == "GasTireRadius":
       return round(_tire_radius(wb, is_silverado), 3)
     if key == "CenterToFrontRatio":
-      return SIERRA_CENTER_TO_FRONT_RATIO if self._sierra_enabled() else round(self._stock_center_ratio(), 2)
+      return SIERRA_CENTER_TO_FRONT_RATIO if self._lateral_geometry_enabled() else round(self._stock_center_ratio(), 2)
     if key == "GasVehicleWeight":
       return float(round(self._stock_mass_kg() * KG_TO_LB / 10.0) * 10.0)
     if key == "GasDragCoeff":
@@ -196,7 +209,7 @@ class AddedControlsFeature:
       "GasTireRadius": f"Wheel radius in the gas torque command. Default is {_tire_radius(wb, is_silverado):.3f} m.",
       "CenterToFrontRatio": (
         f"Front axle to center of gravity as a fraction of wheelbase ({wb:.2f} m). "
-        f"Stock is {self._stock_center_ratio():.2f}; Sierra Lateral uses 0.75 until set."
+        f"Stock is {self._stock_center_ratio():.2f}; Sierra Lateral and the GM1500 tune use 0.75 until set."
       ),
       "GasVehicleWeight": (
         f"Vehicle weight in pounds for gas torque (and Silverado/Sierra steering model). "
@@ -208,7 +221,7 @@ class AddedControlsFeature:
       "GasGradeGain": "Percentage of road pitch added to the gas command. 100% is stock; 0% ignores hills.",
       "GasGradeUphillCap": "Maximum uphill grade assist in the gas command (m/s²). Stock is 0.20 m/s².",
     }
-    deps = (("SierraLateral", read_saved(self.owner.params, "SierraLateral", 8)[0]),) if key == "CenterToFrontRatio" else ()
+    deps = self._center_dependencies() if key == "CenterToFrontRatio" else ()
     return FeatureRow(
       key=key,
       label=label,
@@ -301,6 +314,13 @@ class AddedControlsFeature:
         allowed,
         "Silverado and Sierra only. Uses the batmobile lateral set (17.6 ratio, 0.75 center, 0.27 s delay) and raises the high-speed steering limit.",
       ),
+      self._bool_row(
+        "Gm1500Tune",
+        "GM1500 Long and Lat Tune",
+        False,
+        allowed,
+        "Silverado and Sierra only. Uses the GM1500 steering curve, 17.6 ratio, 0.75 center, 0.27 s delay, and the camera gas torque map. Off keeps the current command. Safe Mode forces it off. Does not change panda safety flags.",
+      ),
       FeatureRow("heading:added_gas", "Vehicle & Gas Torque", ""),
     ]
     for key in NUMERIC_KEYS:
@@ -348,7 +368,8 @@ class AddedControlsFeature:
     del label
     if key == "CenterToFrontRatio":
       sierra_raw, sierra_ok = read_saved(self.owner.params, "SierraLateral", 8)
-      if not sierra_ok or request.dependencies != (("SierraLateral", sierra_raw),):
+      tune_raw, tune_ok = read_saved(self.owner.params, "Gm1500Tune", 8)
+      if not sierra_ok or not tune_ok or request.dependencies != (("SierraLateral", sierra_raw), ("Gm1500Tune", tune_raw)):
         return False
     elif request.dependencies:
       return False
@@ -366,8 +387,9 @@ class AddedControlsFeature:
       if not self.owner.authority("preferences"):
         return False
       if key == "CenterToFrontRatio":
-        cur_sierra, ok = read_saved(self.owner.params, "SierraLateral", 8)
-        return bool(ok and (("SierraLateral", cur_sierra),) == request.dependencies)
+        cur_sierra, sierra_ok = read_saved(self.owner.params, "SierraLateral", 8)
+        cur_tune, tune_ok = read_saved(self.owner.params, "Gm1500Tune", 8)
+        return bool(sierra_ok and tune_ok and (("SierraLateral", cur_sierra), ("Gm1500Tune", cur_tune)) == request.dependencies)
       return True
 
     res = commit_exact(

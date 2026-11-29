@@ -4,7 +4,7 @@ from opendbc.car.gm.values import gm_control_word, is_volt_one_pedal, camera_acc
 from opendbc.car.gm.longitudinal import volt_sng_release
 from opendbc.car.gm.auto_hold import AutoHold, config_for as auto_hold_config_for, hold_brake as estimate_hold_brake
 from opendbc.car.gm.values import is_gm_auto_hold
-from opendbc.car.gm.ordinary import demands as ascm_demands
+from opendbc.car.gm.ordinary import demands as ascm_demands, gm1500_demands
 from opendbc.car.gm.truck_longitudinal import TruckTuning, truck_tuning_supported
 import math
 from opendbc.car.gm.bolt_acc_brake_clock import BoltAccBrakeClock
@@ -304,6 +304,8 @@ class CarController(CarControllerBase):
     self.truck_tuning_input = None
     self.gm_acc_tune_input = None
     self.gm_acc_tune = False
+    self.gm1500_tune_input = None
+    self.gm1500_tune = False
     self.start_time = 0.
     self.apply_torque_last = 0
     self.apply_gas = 0
@@ -564,6 +566,8 @@ class CarController(CarControllerBase):
                                        self.truck_tuning_input.update(now_nanos))
     if self.gas_model_input is not None:
       self.gas_model = self.gas_model_input.update(now_nanos)
+    if self.gm1500_tune_input is not None:
+      self.gm1500_tune = bool(self.gm1500_tune_input.update(now_nanos))
     if self.frame % 4 == 0:
       self.mass, self.tireRadius, self.coeffDrag, self.frontalArea, self.airDensity = resolved_gas_model(
         self._stock_gas_mass, self._stock_tire_radius, self._stock_coeff_drag,
@@ -1026,6 +1030,9 @@ class CarController(CarControllerBase):
               self.apply_gas, self.apply_brake = suburban_gateway_demands(
                 actuators.accel, CS.out.vEgo, CC.orientationNED if long_pitch else None, self.CP,
                 acc_tune=self.gm_acc_tune, gas_model=self.gas_model)
+            elif self.ordinary_camera_long and self.gm1500_tune and self.CP.carFingerprint in (CAR.CHEVROLET_SILVERADO, CAR.CHEVROLET_SILVERADO_CC):
+              self.apply_gas, self.apply_brake = gm1500_demands(
+                actuators.accel, CS.out.vEgo, stopping, self.apply_brake)
             elif self.ordinary_camera_long:
               self.apply_gas, self.apply_brake = ascm_demands(
                 actuators.accel, CS.out.vEgo, CC.orientationNED if long_pitch else None, self.CP,

@@ -207,6 +207,7 @@ DESCRIPTIONS = {
   'GasTireRadius': 'Sets the wheel radius used in the GM gas torque calculation.',
   'CenterToFrontRatio': 'Sets the front-axle-to-center-of-gravity fraction of wheelbase used by the vehicle steering model.',
   'GasVehicleWeight': 'Sets the vehicle weight in pounds used in the GM gas torque calculation and Silverado steering model.',
+  'Gm1500Tune': 'Selects the GM1500 Silverado and Sierra steering curve and camera gas torque map. Off keeps the current command.',
   'GasDragCoeff': 'Sets the aerodynamic drag coefficient Cd used in the GM gas torque calculation.',
   'GasFrontalArea': 'Sets the frontal area in square meters used in the GM gas torque calculation.',
   'GasAirDensity': 'Sets the air density used in the GM gas torque calculation.',

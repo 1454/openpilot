@@ -112,6 +112,36 @@ class GradeCompensationPreference:
     return self.enabled
 
 
+class Gm1500TunePreference:
+  """Card-side GM1500 Silverado gas map. Off, unread, or SafeMode keeps the stock command."""
+
+  def __init__(self, cp, params):
+    self.cp = cp
+    self.params = params
+    self.read_ns = 0
+    self.enabled = False
+
+  def update(self, now_ns):
+    from opendbc.car.gm.values import CAR
+    silverado = self.cp.carFingerprint in (CAR.CHEVROLET_SILVERADO, CAR.CHEVROLET_SILVERADO_CC)
+    if type(now_ns) is not int or now_ns <= 0 or not silverado:
+      self.enabled = False
+      return False
+    if now_ns < self.read_ns:
+      self.read_ns = 0
+      self.enabled = False
+      return False
+    if self.read_ns == 0 or now_ns - self.read_ns >= 1_000_000_000:
+      self.read_ns = now_ns
+      try:
+        raw, readable = read_saved(self.params, "Gm1500Tune", 8)
+        safe, safe_readable = read_saved(self.params, "SafeMode", 8)
+        self.enabled = bool(readable and raw == b"1" and safe_readable and safe in (None, b"0"))
+      except (OSError, RuntimeError, TypeError, ValueError):
+        self.enabled = False
+    return self.enabled
+
+
 class GasModelPreference:
   """Worker-side live gas torque and grade model overrides; 0 or SafeMode keeps stock."""
 

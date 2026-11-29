@@ -26,6 +26,9 @@ from opendbc.car.interfaces import CarInterfaceBase, TorqueFromLateralAccelCallb
 TransmissionType = structs.CarParams.TransmissionType
 NetworkLocation = structs.CarParams.NetworkLocation
 
+# GM1500 Silverado curve. Used only while Gm1500Tune is on.
+GM1500_TORQUE_PARAMS = [3.8, 0.81, 0.24, 0.0465122]
+
 NON_LINEAR_TORQUE_PARAMS = {
   CAR.BUICK_ENVISION_SDGM: [2.4, 1.05, 0.20, 0.0],
   CAR.CHEVROLET_BOLT_EUV: [2.6531724862969748, 1.0, 0.1919764879840985, 0.009054123646805178],
@@ -209,12 +212,31 @@ class CarInterface(CarInterfaceBase):
       return 1.0
     return offline / learned
 
+  def _active_siglin_tables(self):
+    stock_torque, lataccel_values = self.get_lataccel_torque_siglin()
+    gm_torque = None
+    if self.CP.carFingerprint == CAR.CHEVROLET_SILVERADO:
+      gm_torque, _ = self._siglin_table(GM1500_TORQUE_PARAMS)
+    return stock_torque, gm_torque, lataccel_values
+
+  def _siglin_table(self, params) -> tuple[list[float], np.ndarray]:
+    a, b, c, d = params
+    lataccel_values = np.arange(-5.0, 5.0, 0.01)
+    torque_values = []
+    for lateral_acceleration in lataccel_values:
+      sig_input = a * float(lateral_acceleration)
+      sig = np.sign(sig_input) * (1 / (1 + exp(-fabs(sig_input))) - 0.5)
+      torque_values.append(float((sig * b) + (float(lateral_acceleration) * c) + d))
+    assert min(torque_values) < -1 and max(torque_values) > 1, "The torque values should cover the range [-1, 1]"
+    return torque_values, lataccel_values
+
   def torque_from_lateral_accel(self) -> TorqueFromLateralAccelCallbackType:
     if self.CP.carFingerprint in NON_LINEAR_TORQUE_PARAMS:
-      torque_values, lataccel_values = self.get_lataccel_torque_siglin()
+      stock_torque, gm_torque, lataccel_values = self._active_siglin_tables()
 
       def torque_from_lateral_accel_siglin(lateral_acceleration: float, torque_params: structs.CarParams.LateralTorqueTuning):
-        torque = np.interp(lateral_acceleration, lataccel_values, torque_values)
+        table = gm_torque if getattr(self, "gm1500_tune", False) and gm_torque is not None else stock_torque
+        torque = np.interp(lateral_acceleration, lataccel_values, table)
         return float(torque) * self._sierra_siglin_scale(torque_params)
       return torque_from_lateral_accel_siglin
     else:
@@ -222,11 +244,12 @@ class CarInterface(CarInterfaceBase):
 
   def lateral_accel_from_torque(self) -> LateralAccelFromTorqueCallbackType:
     if self.CP.carFingerprint in NON_LINEAR_TORQUE_PARAMS:
-      torque_values, lataccel_values = self.get_lataccel_torque_siglin()
+      stock_torque, gm_torque, lataccel_values = self._active_siglin_tables()
 
       def lateral_accel_from_torque_siglin(torque: float, torque_params: structs.CarParams.LateralTorqueTuning):
+        table = gm_torque if getattr(self, "gm1500_tune", False) and gm_torque is not None else stock_torque
         scale = self._sierra_siglin_scale(torque_params)
-        return np.interp(torque / scale, torque_values, lataccel_values)
+        return np.interp(torque / scale, table, lataccel_values)
       return lateral_accel_from_torque_siglin
     else:
       return self.lateral_accel_from_torque_linear
