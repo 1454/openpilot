@@ -278,7 +278,16 @@ static void gm_rx_hook(const CANPacket_t *msg) {
         source = 0;
         gm_volt_cc_active = GET_BIT(msg, 39U);
         gm_volt_cc_stock_speed = (((uint32_t)msg->data[2] & 0xFU) << 8) | msg->data[3];
-        pcm_cruise_check(gm_volt_cc_active && gm_volt_cc_main);
+        // Silverado openpilot longitudinal engages below the ECM's stock cruise bit.
+        // Stock inactive must not revoke an engagement the SET button already granted.
+        if (gm_ordinary_cc_long && !gm_malibu_cc_f1) {
+          if (gm_volt_cc_active && gm_volt_cc_main && !cruise_engaged_prev) {
+            enter_controls();
+          }
+          cruise_engaged_prev = gm_volt_cc_active && gm_volt_cc_main;
+        } else {
+          pcm_cruise_check(gm_volt_cc_active && gm_volt_cc_main);
+        }
       } else if ((msg->addr == 0x1E1U) && (GET_LEN(msg) == 7U)) {
         source = 1;
         const uint8_t counter = msg->data[4] & 0x3U;
@@ -328,7 +337,7 @@ static void gm_rx_hook(const CANPacket_t *msg) {
                            ((((uint32_t)msg->data[2] << 8) | msg->data[3]) >= 1242U) &&
                            (((msg->data[4] >> 3) & 0x7U) == 1U) && ((msg->data[4] & 0x7U) == 1U);
       }
-      if (!gm_volt_cc_main || !gm_volt_cc_active) { controls_allowed = false; }
+      if (!gm_volt_cc_main || (!(gm_ordinary_cc_long && !gm_malibu_cc_f1) && !gm_volt_cc_active)) { controls_allowed = false; }
     }
 
     if (gm_volt_camera_removed || ((gm_bolt_pedal_removed || gm_bolt_present_cc_cancel) && !gm_pedal_acc) ||
@@ -412,7 +421,7 @@ static void gm_rx_hook(const CANPacket_t *msg) {
       bool set = (button != GM_BTN_SET) && (cruise_button_prev == GM_BTN_SET);
       bool res = (button == GM_BTN_RESUME) && (cruise_button_prev != GM_BTN_RESUME);
       if (set || res) {
-        controls_allowed = true;
+        enter_controls();
       }
 
       // exit controls on cancel press
@@ -529,7 +538,8 @@ static void gm_rx_hook(const CANPacket_t *msg) {
       if (gm_gear_feed.bytes[5] == 2U) { gm_gear_feed.valid = false; }
     }
   }
-  if ((gm_volt_cc_long || gm_ordinary_cc_long) && (!gm_volt_cc_main || !gm_volt_cc_active)) {
+  if ((gm_volt_cc_long || gm_ordinary_cc_long) &&
+      (!gm_volt_cc_main || (!(gm_ordinary_cc_long && !gm_malibu_cc_f1) && !gm_volt_cc_active))) {
     gm_volt_cc_credit = false;
   }
 
@@ -798,16 +808,21 @@ static bool gm_vehicle_tx_hook(const CANPacket_t *msg) {
     const bool direction = !gm_malibu_cc_stock && ((button == GM_BTN_SET) || (button == GM_BTN_RESUME));
     const bool cancel = button == GM_BTN_CANCEL;
     // Cruise set speed is 0.0625 km/h; each rear wheel count is 0.0311 km/h.
+    const bool silverado_cc_long = gm_ordinary_cc_long && !gm_malibu_cc_f1;
     const bool gas_set = (button == GM_BTN_SET) && gas_pressed && longitudinal_controls_allowed() &&
-                         gm_volt_cc_sources_current() && gm_volt_cc_main && gm_volt_cc_active &&
-                         gm_volt_cc_forward_gear && gm_volt_cc_speed && !brake_pressed && !regen_braking &&
+                         gm_volt_cc_sources_current() && gm_volt_cc_main && (silverado_cc_long || gm_volt_cc_active) &&
+                         gm_volt_cc_forward_gear && (silverado_cc_long || gm_volt_cc_speed) && !brake_pressed && !regen_braking &&
                          ((gm_volt_cc_stock_speed * 1250U) < (gm_volt_cc_wheel_speed_sum * 311U)) &&
                          (!gm_volt_cc_gas_set_seen || (safety_get_ts_elapsed(microsecond_timer_get(), gm_volt_cc_gas_set_us) >= 520000U));
+    const bool silverado_engage = silverado_cc_long && !gas_pressed && !safety_rx_checks_invalid &&
+                                  gm_volt_cc_sources_current() && gm_volt_cc_main && gm_volt_cc_forward_gear &&
+                                  !brake_pressed && !regen_braking;
     const uint32_t direction_interval = gm_ordinary_cc_long ? 20000U : 200000U;
     const uint32_t cancel_interval = gm_ordinary_cc_long ? 20000U : 40000U;
     const bool allowed = gm_volt_cc_neutral && gm_volt_cc_credit &&
-                         ((direction && ((gm_volt_cc_current() && get_longitudinal_allowed()) || gas_set)) ||
-                          (cancel && gm_volt_cc_sources_current() && gm_volt_cc_main && gm_volt_cc_active));
+                         ((direction && ((gm_volt_cc_current() && get_longitudinal_allowed()) || gas_set || silverado_engage)) ||
+                          (cancel && gm_volt_cc_sources_current() && gm_volt_cc_main &&
+                           (gm_volt_cc_active || (silverado_cc_long && controls_allowed))));
     tx &= allowed && (msg->data[0] == 0U) && (msg->data[1] == 0U) && (msg->data[2] == 0U) &&
           (msg->data[3] == 1U) && (msg->data[4] == counter) &&
           (msg->data[5] == ((button << 4) | (checksum >> 8))) && (msg->data[6] == (uint8_t)checksum) &&

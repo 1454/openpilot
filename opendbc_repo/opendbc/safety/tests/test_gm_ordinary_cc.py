@@ -94,7 +94,11 @@ class TestGmOrdinaryCc(unittest.TestCase):
     self.assertFalse(self.tx(button=3))
 
   def test_driver_source_rearm_gear_and_expiry(self):
-    for kwargs in ({'active': False}, {'main': False}, {'gear': 0}, {'gear': 2}, {'manual': True}, {'brake': True}, {'speed': 10.}):
+    for kwargs in ({'active': False}, {'speed': 10.}):
+      self.reset()
+      self.feed(**kwargs)
+      self.assertTrue(self.tx())
+    for kwargs in ({'main': False}, {'gear': 0}, {'gear': 2}, {'manual': True}, {'brake': True}):
       self.reset()
       self.feed(**kwargs)
       self.assertFalse(self.tx())
@@ -102,7 +106,7 @@ class TestGmOrdinaryCc(unittest.TestCase):
     self.feed(brake=True)
     self.safety.set_timer(1_030_000)
     self.feed(counter=1)
-    self.assertFalse(self.tx(counter=2))
+    self.assertTrue(self.tx(counter=2))
     self.safety.set_timer(1_060_000)
     self.feed(counter=2, active=False)
     self.safety.set_timer(1_090_000)
@@ -145,7 +149,7 @@ class TestGmOrdinaryCc(unittest.TestCase):
       self.feed(active=False)
       self.safety.aol_set_host_request(3)
       self.assertEqual(self.safety.aol_get_permission_mask(), 1 if alternative == 32 else 0)
-      self.assertFalse(self.tx())
+      self.assertTrue(self.tx())
       steering = gmcan.create_steering_control(self.packer, 0, 1, 0, True)
       self.assertEqual(self.safety.safety_tx_hook(self.packet(steering)), alternative == 32)
       self.feed(active=False, main=False)
