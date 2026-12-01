@@ -376,30 +376,9 @@ class Controls:
     return self._sierra_lateral
 
   def _apply_gm1500_long(self):
-    if not hasattr(self, "_stock_gm_long"):
-      tuning = self.CP.longitudinalTuning
-      self._stock_gm_long = (
-        float(self.CP.stopAccel), float(self.CP.longitudinalActuatorDelay),
-        list(tuning.kiBP), list(tuning.kiV),
-      )
-    stop, delay, bp, values = self._stock_gm_long
-    if getattr(self, "_gm1500_long_applied", None) == bool(self._gm1500_tune):
-      return
-    if self._gm1500_tune:
-      self.CP.stopAccel = GM1500_STOP_ACCEL
-      self.CP.longitudinalActuatorDelay = GM1500_LONG_DELAY
-      self.CP.longitudinalTuning.kiBP = GM1500_KI_BP
-      self.CP.longitudinalTuning.kiV = GM1500_KI_V
-    else:
-      self.CP.stopAccel = stop
-      self.CP.longitudinalActuatorDelay = delay
-      self.CP.longitudinalTuning.kiBP = bp
-      self.CP.longitudinalTuning.kiV = values
-    loc = getattr(self, "LoC", None)
-    extension = getattr(loc, "extension", None) if loc is not None else None
-    if loc is not None and (extension is None or getattr(extension, "ki", None) is None):
-      loc.pid._k_i = (list(self.CP.longitudinalTuning.kiBP), list(self.CP.longitudinalTuning.kiV))
-    self._gm1500_long_applied = bool(self._gm1500_tune)
+    from openpilot.starpilot.car.gm.gm1500_long import apply_gm1500_long
+
+    apply_gm1500_long(self, (GM1500_STOP_ACCEL, GM1500_LONG_DELAY, GM1500_KI_BP, GM1500_KI_V))
 
   def state_control(self, *, lane_centering: LaneCenteringRequest | None = None):
     cycle_timing = getattr(self, 'control_cycle_timing', None)
