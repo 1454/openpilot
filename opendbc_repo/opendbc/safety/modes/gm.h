@@ -461,9 +461,15 @@ static void gm_rx_hook(const CANPacket_t *msg) {
     // Driver pedal, not the ECM switch that the commanded friction brakes also set.
     // 0xF1 is the driver pedal on ordinary camera cars. The ECM switch at low
     // speed also follows the friction brakes openpilot is commanding.
-    if (gm_silverado_camera_cruise && (msg->addr == 0xF1U) && (msg->bus == 0U) && (GET_LEN(msg) >= 2U) && (msg->data[1] >= 8U)) {
-      brake_pressed = true;
-      controls_allowed = false;
+    if (gm_silverado_camera_cruise && (msg->addr == 0xF1U) && (msg->bus == 0U) && (GET_LEN(msg) >= 2U)) {
+      if (msg->data[1] >= 8U) {
+        brake_pressed = true;
+        controls_allowed = false;
+      } else if (gm_below_legacy_enable_speed) {
+        brake_pressed = false;
+      } else {
+        // Above 24 mph, 0xC9 owns clearing brake_pressed.
+      }
     }
 
     if ((msg->addr == 0xF1U) && gm_volt_gateway_alt_brake) {

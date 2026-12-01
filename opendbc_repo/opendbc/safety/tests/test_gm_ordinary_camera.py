@@ -79,7 +79,15 @@ class TestGmOrdinaryCamera(unittest.TestCase):
     self.assertTrue(self.safety.get_controls_allowed())
     self.rx('EBCMBrakePedalPosition', {'BrakePedalPosition': 8})
     self.assertFalse(self.safety.get_controls_allowed())
+    # Releasing the driver pedal below 24 mph must clear brake_pressed so
+    # SET/RESUME can re-engage while moving below 24 mph.
     self.rx('EBCMBrakePedalPosition', {'BrakePedalPosition': 0})
+    self.rx('EBCMWheelSpdRear', {'RLWheelSpd': 20, 'RRWheelSpd': 20, 'RLWheelDir': 1, 'RRWheelDir': 1})
+    self.rx('ASCMSteeringButton', {'ACCButtons': 2})
+    self.assertTrue(self.safety.get_controls_allowed())
+    self.rx('ASCMSteeringButton', {'ACCButtons': 1})
+    self.rx('ECMEngineStatus', {'BrakePressed': 1, 'CruiseMainOn': 1})
+    self.assertTrue(self.safety.get_controls_allowed())
     self.rx('EBCMWheelSpdRear', {'RLWheelSpd': 80, 'RRWheelSpd': 80, 'RLWheelDir': 1, 'RRWheelDir': 1})
     self.safety.set_controls_allowed(True)
     self.rx('ECMEngineStatus', {'BrakePressed': 1, 'CruiseMainOn': 1})
