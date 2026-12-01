@@ -72,12 +72,20 @@ class TestGmOrdinaryCamera(unittest.TestCase):
     self.assertTrue(self.safety.safety_config_valid())
     if not self.release:
       self.assertTrue(self.safety.get_controls_allowed())
-    for name, values in (('ECMEngineStatus', {'BrakePressed': 1}),):
-      self.safety.set_controls_allowed(True)
-      self.rx(name, values)
-      self.assertFalse(self.safety.get_controls_allowed())
-      self.rx(name)
-      self.assertFalse(self.safety.get_controls_allowed())
+    # Below the old 24 mph gate the ECM brake switch follows commanded friction
+    # brakes. The driver pedal still revokes controls.
+    self.safety.set_controls_allowed(True)
+    self.rx('ECMEngineStatus', {'BrakePressed': 1, 'CruiseMainOn': 1})
+    self.assertTrue(self.safety.get_controls_allowed())
+    self.rx('EBCMBrakePedalPosition', {'BrakePedalPosition': 8})
+    self.assertFalse(self.safety.get_controls_allowed())
+    self.rx('EBCMBrakePedalPosition', {'BrakePedalPosition': 0})
+    self.rx('EBCMWheelSpdRear', {'RLWheelSpd': 80, 'RRWheelSpd': 80, 'RLWheelDir': 1, 'RRWheelDir': 1})
+    self.safety.set_controls_allowed(True)
+    self.rx('ECMEngineStatus', {'BrakePressed': 1, 'CruiseMainOn': 1})
+    self.assertFalse(self.safety.get_controls_allowed())
+    self.rx('ECMEngineStatus', {'BrakePressed': 0, 'CruiseMainOn': 1})
+    self.rx('EBCMWheelSpdRear', {'RLWheelSpd': 0, 'RRWheelSpd': 0, 'RLWheelDir': 1, 'RRWheelDir': 1})
     self.safety.set_controls_allowed(True)
     self.rx('AcceleratorPedal2', {'AcceleratorPedal2': 1})
     self.assertEqual(self.safety.get_controls_allowed(), not self.release)

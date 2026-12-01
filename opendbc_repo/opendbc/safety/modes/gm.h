@@ -80,6 +80,10 @@ static bool gm_cc_gateway_stock = false;
 static bool gm_volt_cc_long = false;
 static bool gm_volt_cc_f1 = false;
 static bool gm_ordinary_cc_long = false;
+// Silverado/Sierra camera words. Stock cruise state stays off below the old
+// 24 mph gate, and the ECM brake switch follows the friction brakes there.
+static bool gm_silverado_camera_cruise = false;
+static bool gm_below_legacy_enable_speed = true;
 static bool gm_malibu_cc_f1 = false;
 static bool gm_malibu_cc_stock = false;
 static bool gm_malibu_f1_brake = false;
@@ -404,6 +408,8 @@ static void gm_rx_hook(const CANPacket_t *msg) {
       int left_rear_speed = (msg->data[0] << 8) | msg->data[1];
       int right_rear_speed = (msg->data[2] << 8) | msg->data[3];
       vehicle_moving = (left_rear_speed > GM_STANDSTILL_THRSLD) || (right_rear_speed > GM_STANDSTILL_THRSLD);
+      // 1242 counts is about 24 mph, the old Silverado engage gate.
+      gm_below_legacy_enable_speed = (left_rear_speed < 1242) || (right_rear_speed < 1242);
     }
 
     // ACC steering wheel buttons (GM_CAM is tied to the PCM)
@@ -414,7 +420,7 @@ static void gm_rx_hook(const CANPacket_t *msg) {
       gm_cc_stock_button_seen = true;
       gm_cc_stock_button_last_us = microsecond_timer_get();
     }
-    if ((msg_matches(msg, 0x1E1U, 0U)) && !gm_pcm_cruise) {
+    if ((msg_matches(msg, 0x1E1U, 0U)) && (!gm_pcm_cruise || gm_silverado_camera_cruise)) {
       int button = (msg->data[5] & 0x70U) >> 4;
 
       // enter controls on falling edge of set or rising edge of resume (avoids fault)
@@ -452,6 +458,13 @@ static void gm_rx_hook(const CANPacket_t *msg) {
                                    (gm_sdgm && !gm_sdgm_brake_c9))) {
       brake_pressed = msg->data[1] >= 8U;
     }
+    // Driver pedal, not the ECM switch that the commanded friction brakes also set.
+    // 0xF1 is the driver pedal on ordinary camera cars. The ECM switch at low
+    // speed also follows the friction brakes openpilot is commanding.
+    if (gm_silverado_camera_cruise && (msg->addr == 0xF1U) && (msg->bus == 0U) && (GET_LEN(msg) >= 2U) && (msg->data[1] >= 8U)) {
+      brake_pressed = true;
+      controls_allowed = false;
+    }
 
     if ((msg->addr == 0xF1U) && gm_volt_gateway_alt_brake) {
       brake_pressed = msg->data[1] >= 6U;
@@ -459,7 +472,9 @@ static void gm_rx_hook(const CANPacket_t *msg) {
 
     if ((msg_matches(msg, 0xC9U, 0U)) && (((gm_hw == GM_CAM) && !gm_camera_gateway) || (gm_camera_gateway && !gm_camera_pedal_f1)) && (!gm_ascm_intercept || gm_ascm_brake_c9) &&
         (!gm_sdgm || gm_sdgm_brake_c9)) {
-      brake_pressed = GET_BIT(msg, 40U);
+      if (!(gm_silverado_camera_cruise && gm_below_legacy_enable_speed)) {
+        brake_pressed = GET_BIT(msg, 40U);
+      }
       if ((gm_pedal_acc || (gm_cancel_remap_enabled && gm_pedal_long)) && (GET_LEN(msg) == 8U)) {
         acc_main_on = GET_BIT(msg, 29U);
         gm_pedal_main_seen = true;
@@ -477,7 +492,16 @@ static void gm_rx_hook(const CANPacket_t *msg) {
       if (gm_pcm_cruise && !gm_cc_gateway_stock) {
         const uint8_t cruise_state = msg->data[1] >> 5;
         const bool cruise_engaged = (cruise_state != 0U) && (!gm_volt_camera_removed || (cruise_state != 3U));
-        pcm_cruise_check(cruise_engaged);
+        // Camera stock cruise stays off below the old engage speed. SET already
+        // granted controls; an off state must not take them back.
+        if (gm_silverado_camera_cruise) {
+          if (cruise_engaged && !cruise_engaged_prev) {
+            enter_controls();
+          }
+          cruise_engaged_prev = cruise_engaged;
+        } else {
+          pcm_cruise_check(cruise_engaged);
+        }
       } else if (gm_pedal_acc) {
         cruise_engaged_prev = (msg->data[1] >> 5) != 0U;
         gm_acc_status_seen = true;
@@ -1044,6 +1068,9 @@ static safety_config gm_init(uint16_t safety_param) {
   gm_malibu_c9_brake = false;
   gm_ordinary_cc_long = (safety_param == 0xC160U) || gm_malibu_cc_f1;
   if (gm_ordinary_cc_long) { param = GM_PARAM_NO_ACC; }
+  gm_silverado_camera_cruise = (camera_param == 0xC170U) || (camera_param == 0xC171U) ||
+                                (camera_param == 0xC172U) || (camera_param == 0xC173U);
+  gm_below_legacy_enable_speed = true;
   gm_ordinary_camera_removed = camera_param == 0xC172U;
   gm_ordinary_camera_removed_long = false;
 #ifdef ALLOW_DEBUG
