@@ -53,9 +53,10 @@ TTL = 60.0
 
 # Android Auto lists binary controls only.
 CAR_CONTROL_SECTIONS = (
+  ("added", "Added Controls", ("added",)),
   ("lateral", "Lateral (Steering)", ("aol", "lane_change", "lane", "torque", "torque/developer")),
   ("longitudinal", "Longitudinal (Speed & Following)",
-   ("profiles", "conditional", "curve", "slc", "added", "aggressive", "standard", "relaxed", "traffic")),
+   ("profiles", "conditional", "curve", "slc", "aggressive", "standard", "relaxed", "traffic")),
   ("wheel", "Wheel Controls", ("wheel",)),
   ("visual", "Visual (Display & UI)", ("appearance", "pip")),
   ("sounds", "Sounds & Alerts", ("sounds",)),

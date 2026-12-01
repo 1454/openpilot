@@ -164,7 +164,11 @@ assert.deepEqual(SettingsPage.computed.visibleRows.call({ initialPage: 'sounds',
   state: { query: '', data: { page: 'sounds', rows: audioRows } } }).map(({ index }) => index), [0, 2],
   'the redundant native Auto action is hidden without renumbering owner rows')
 
-const lateral = SETTINGS_SECTIONS[0]
+const added = SETTINGS_SECTIONS[0]
+assert.equal(added.id, "added")
+assert.equal(added.label, "Added Controls")
+assert.deepEqual(added.pages, ["added"])
+const lateral = SETTINGS_SECTIONS.find((item) => item.id === "lateral")
 const page = { initialPage: "hub", activeSection: lateral, state: { query: "", data: { page: "hub", rows: [
   { label: "SLC", page: "slc" }, { label: "AOL", page: "aol" }, { label: "Lane", page: "lane" },
 ] } } }
@@ -177,17 +181,17 @@ assert.deepEqual(SettingsPage.computed.visibleRows.call(page).map(({ index }) =>
 const destinations = []
 const navigation = { busy: false, state: { query: "old", section: "lateral", data: { page: "lane" } },
   feed: { active: true, load: (target) => destinations.push(target) } }
-for (const id of ["wheel", "sounds", "device", "visual", "localization"]) {
+for (const id of ["added", "wheel", "sounds", "device", "visual", "localization"]) {
   const section = SETTINGS_SECTIONS.find((item) => item.id === id)
   SettingsPage.methods.selectSection.call(navigation, section)
   assert.equal(navigation.state.section, id)
   assert.equal(navigation.state.query, "")
 }
-assert.deepEqual(destinations, ["wheel", "sounds", "hub", "hub", "localization"])
+assert.deepEqual(destinations, ["added", "wheel", "sounds", "hub", "hub", "localization"])
 navigation.busy = true
 SettingsPage.methods.selectSection.call(navigation, lateral)
-assert.equal(destinations.length, 5, "a save cannot be retired by section navigation")
-for (const id of ["wheel", "sounds", "localization"]) {
+assert.equal(destinations.length, 6, "a save cannot be retired by section navigation")
+for (const id of ["added", "wheel", "sounds", "localization"]) {
   const section = SETTINGS_SECTIONS.find((item) => item.id === id)
   assert.equal(SettingsPage.computed.atSectionRoot.call({ activeSection: section,
     state: { data: { page: section.pages[0] } } }), true)

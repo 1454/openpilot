@@ -4,6 +4,8 @@ import { DRIVING_GROUPS, DRIVING_PAGES, DrivingPage, drivingPage } from "../web/
 import { SettingsFeed } from "../web/js/settings.js"
 
 const items = DRIVING_GROUPS.flatMap((group) => group.items)
+assert.equal(DRIVING_GROUPS[0].title, "Added Controls")
+assert.deepEqual(DRIVING_GROUPS[0].items.map((item) => item.page), ["added"])
 assert.deepEqual(new Set(items.map((item) => item.page)), new Set(Object.keys(DRIVING_PAGES)))
 assert.equal(items.find((item) => item.page === "traffic")?.title, "Traffic Mode")
 for (const item of items) {

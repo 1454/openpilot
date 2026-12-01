@@ -434,6 +434,9 @@ SettingsPage.methods.back.call(category)
 assert.equal(category.state.developerOpen, true) // Developer is a direct section, with no cloud submenu.
 SettingsPage.methods.selectSection.call(category, sections[0])
 assert.equal(category.state.developerOpen, false)
+assert.deepEqual(category.loaded, {page: 'added', options: {keepData: false, quiet: false}})
+SettingsPage.methods.selectSection.call(category, sections.find((section) => section.id === 'lateral'))
+assert.equal(category.state.developerOpen, false)
 assert.deepEqual(category.loaded, {page: 'hub', options: {keepData: false, quiet: false}})
 
 for (const subtitle of ["Off: Motion monitoring is disabled.", "Not armed: Battery is low or its charge cannot be checked.", "Not armed: The car is on or the device is shutting down."]) {
