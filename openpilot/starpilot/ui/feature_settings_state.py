@@ -35,6 +35,7 @@ SOUND_PRESETS = ("0", "10", "25", "50", "75", "100", "Auto")
 SYSTEM_PRESETS = {
   "ScreenBrightness": tuple((str(value), f"{value}%") for value in (10, 25, 50, 75, 100)) + (("Auto", "Auto"),),
   "ScreenTimeout": tuple((str(value), f"{value} s") for value in (5, 10, 15, 30, 60)),
+  "OnroadScreenOffMinutes": tuple((str(value), f"{value} min") for value in (0, 1, 3, 5, 10, 15, 30)),
   "power:hours": tuple((f"{value} h", f"{value} h") for value in (1, 3, 6, 12, 24, 30)),
   "power:volts": tuple((f"{value} V", f"{value} V") for value in ("11.8", "12.0", "12.2", "12.5")),
 }
@@ -50,6 +51,8 @@ class FeaturePage(StrEnum):
   HUB = "hub"
   VEHICLE = "vehicle"
   ADDED = "added"
+  VEHICLE_PEDAL = "vehicle/pedal"
+  VEHICLE_RADAR = "vehicle/radar"
   SLC = "slc"
   LANE = "lane"
   LANE_CHANGE = "lane_change"
@@ -62,6 +65,7 @@ class FeaturePage(StrEnum):
   CURVE = "curve"
   TORQUE = "torque"
   DEVELOPER_LATERAL = "torque/developer"
+  DEVELOPER_LONGITUDINAL = "profiles/developer"
   TUNING = "tuning"
   BLUEPILOT = "torque/bluepilot"
   AOL = "aol"
@@ -90,6 +94,11 @@ def is_heading(key: str) -> bool:
   return key.startswith(HEADING_PREFIX)
 
 
+class SettingLevel(StrEnum):
+  SIMPLE = "simple"
+  ADVANCED = "advanced"
+
+
 @dataclass(frozen=True)
 class FeatureRow:
   key: str
@@ -115,9 +124,14 @@ class FeatureRow:
   actions: tuple[tuple[str, bool], ...] = ()
   presets: tuple[tuple[str, str], ...] = ()
   default_reset_available: bool = False
+  status: bool = False  # a read-only status: Galaxy shows it normally instead of grayed
+  links: tuple[tuple[str, str], ...] = ()  # (label, https URL) buttons shown in Galaxy
   collapsed: bool = False  # a heading whose rows are hidden until it is opened
   learned_value: str = field(default='', compare=False, repr=False)
   accepted_finding_value: float | None = None
+  coordinate_locked: bool | None = None
+  learning_eligible: bool | None = None
+  level: SettingLevel | None = None  # None inherits the containing category.
 
 
 @dataclass(frozen=True)
@@ -136,6 +150,26 @@ class FeatureSettingsState:
   subtitle_tone: str = ""
   # Pinned (title, current value) chips; a tap emits FeatureUiAction("toolbar", direction=index).
   toolbar: tuple[tuple[str, str], ...] = ()
+  level: SettingLevel = SettingLevel.SIMPLE
+
+  def row_level(self, row: FeatureRow) -> SettingLevel:
+    return row.level if row.level is not None else self.level
+
+
+def setting_levels(state: FeatureSettingsState, resolve_page: Callable[[str], FeatureSettingsState | None],
+                   visited: frozenset[str] = frozenset()) -> frozenset[SettingLevel]:
+  if state.page in visited:
+    return frozenset()
+  levels = set()
+  for row in state.rows:
+    if is_heading(row.key):
+      continue
+    child = resolve_page(row.page) if row.page else None
+    if child is not None:
+      levels.update(setting_levels(child, resolve_page, visited | {state.page}))
+    else:
+      levels.add(state.row_level(row))
+  return frozenset(levels)
 
 
 def feature_body_top(state: FeatureSettingsState) -> int:
@@ -318,7 +352,8 @@ def feature_parent_page(page: str) -> str | None:
 def feature_parent_title(page: str) -> str:
   parent = feature_parent_page(page)
   return {None: "StarPilot", FeaturePage.HUB: "Driving Controls", FeaturePage.PROFILES: "Long Planner",
-          FeaturePage.CONDITIONAL: "Conditional Driving Modes", FeaturePage.TORQUE: "Steering and Torque"}.get(parent, (parent or "").replace("_", " ").title())
+          FeaturePage.VEHICLE: "Vehicle Settings",
+          FeaturePage.CONDITIONAL: "Conditional Driving Modes", FeaturePage.TORQUE: "Steering & Torque"}.get(parent, (parent or "").replace("_", " ").title())
 
 
 def boolean_value(row: FeatureRow) -> bool | None:

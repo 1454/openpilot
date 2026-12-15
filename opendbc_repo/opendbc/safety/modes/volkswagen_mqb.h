@@ -1,4 +1,5 @@
-#pragma once
+#ifndef SAFETY_MODES_VOLKSWAGEN_MQB_H
+#define SAFETY_MODES_VOLKSWAGEN_MQB_H
 
 #include "opendbc/safety/declarations.h"
 #include "opendbc/safety/modes/volkswagen_common.h"
@@ -238,6 +239,11 @@ static bool volkswagen_mqb_tx_hook(const CANPacket_t *msg) {
     }
   }
 
+  // The stock camera retains the HUD until an openpilot HCA command owns steering.
+  if ((msg->addr == MSG_LDW_02) && vw_aol_enabled && !vw_aol_steering_owned()) {
+    tx = false;
+  }
+
   vw_aol_tx_commit(msg, tx && !relay_malfunction);
   return tx;
 }
@@ -252,3 +258,5 @@ const safety_hooks volkswagen_mqb_hooks = {
   .get_checksum = volkswagen_mxb_get_checksum,
   .compute_checksum = volkswagen_mxb_compute_crc,
 };
+
+#endif  // SAFETY_MODES_VOLKSWAGEN_MQB_H

@@ -1,11 +1,13 @@
 import assert from "node:assert/strict"
 import { ModelStatusFeed, ModelManagerFeed, ModelsPage, modelActionAllowed, fitsModelProfile, formatRate, formatEta, describeProgress } from "../web/js/models.js"
 
+assert.equal((ModelsPage.template.match(/v-if="m\.upstreamMaster === true"[^>]*>Upstream Master</g) || []).length, 2)
+
 const flush = async () => { for (let i = 0; i < 8; i++) await Promise.resolve() }
-function fixture() {
+function fixture(bluetooth = false) {
   const requests = [], states = [], timers = new Map()
   let now = 0, nextTimer = 0, unauthorized = 0
-  const feed = new ModelStatusFeed({ publish: (state) => states.push(state), unauthorized: () => { unauthorized++ },
+  const feed = new ModelStatusFeed({ bluetooth, publish: (state) => states.push(state), unauthorized: () => { unauthorized++ },
     fetcher: (url, options) => new Promise((resolve) => requests.push({ url, signal: options.signal, resolve })),
     later: (fn, ms) => { timers.set(++nextTimer, { fn, due: now + ms }); return nextTimer },
     cancel: (id) => timers.delete(id) })
@@ -47,6 +49,24 @@ normal.feed.stop()
 await normal.reply(1, payload)
 assert.equal(normal.states.at(-1).status, "idle")
 assert.equal(normal.timers.size, 0)
+
+// Bluetooth polls less often and tolerates slow replies.
+const slow = fixture(true)
+slow.feed.start()
+await slow.reply(0, payload)
+slow.advance(3999)
+assert.equal(slow.requests.length, 1)
+slow.advance(1)
+assert.equal(slow.requests.length, 2)
+slow.advance(5000)
+assert.equal(slow.states.at(-1).data.health, "active")
+assert.equal(slow.requests[1].signal.aborted, false)
+await slow.reply(1, payload)
+assert.equal(slow.states.at(-1).status, "ready")
+slow.advance(4000 + 15000)
+assert.equal(slow.requests[2].signal.aborted, true)
+assert.notEqual(slow.states.at(-1).status, "ready")
+slow.feed.stop()
 
 const late = fixture()
 late.feed.start()
@@ -518,3 +538,18 @@ assert.equal(fullSave.requests.length, 3)
 assert.equal(fullSave.manager.data, null)
 assert.match(fullSave.updates.at(-1).error, /Invalid Model Manager/)
 fullSave.manager.stop()
+
+// Bound rendered catalog rows, not CSS-only hiding, and preserve full search/filter results.
+const catalogRows = Array.from({ length: 40 }, (_, value) => ({ value: String(value) }))
+assert.equal(ModelsPage.data().showAllModels, false)
+assert.deepEqual(ModelsPage.computed.visibleModels.call({ sorted: catalogRows, showAllModels: false }), catalogRows.slice(0, 15))
+assert.deepEqual(ModelsPage.computed.visibleModels.call({ sorted: catalogRows, showAllModels: true }), catalogRows)
+assert.deepEqual(ModelsPage.computed.visibleModels.call({ sorted: [catalogRows[39]], showAllModels: false }), [catalogRows[39]])
+assert.deepEqual(ModelsPage.computed.visibleModels.call({ sorted: [], showAllModels: false }), [])
+for (const key of ["sortMode", "userFilter", "communityFilter", "tab", "pairableFilter", "search"]) {
+  const state = { showAllModels: true }
+  ModelsPage.watch[key].call(state)
+  assert.equal(state.showAllModels, false)
+}
+assert.match(ModelsPage.template, /v-for="m in visibleModels"/)
+assert.match(ModelsPage.template, /:aria-expanded="showAllModels"/)

@@ -124,7 +124,7 @@ class Gm1500TunePreference:
   def update(self, now_ns):
     from opendbc.car.gm.values import CAR
     silverado = self.cp.carFingerprint in (CAR.CHEVROLET_SILVERADO, CAR.CHEVROLET_SILVERADO_CC)
-    if type(now_ns) is not int or now_ns <= 0 or not silverado:
+    if type(now_ns) is not int or now_ns <= 0 or not silverado or self.params is None:
       self.enabled = False
       return False
     if now_ns < self.read_ns:
@@ -171,6 +171,9 @@ class GasModelPreference:
     return val if math.isfinite(val) else default
 
   def update(self, now_ns):
+    if self.params is None:
+      self._reset_stock()
+      return self
     if type(now_ns) is not int or now_ns <= 0:
       return self
     if now_ns < self.read_ns:

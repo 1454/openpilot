@@ -61,13 +61,14 @@ def select_limit(observations: Mapping[Source, Observation], policy: SelectionPo
 
   unavailable = []
   below_minimum = []
-  eligible = []
+  eligible: dict[Source, float] = {}
 
   def consider(source):
     observation = observations[source]
-    if observation.kind == ObservationKind.VALID:
-      if observation.candidate.speed_mps >= MINIMUM_LIMIT_MPS:
-        eligible.append(source)
+    candidate = observation.candidate
+    if observation.kind == ObservationKind.VALID and candidate is not None:
+      if candidate.speed_mps >= MINIMUM_LIMIT_MPS:
+        eligible[source] = candidate.speed_mps
         return
       below_minimum.append(source)
       unavailable.append((source, ObservationKind.ABSENT))
@@ -79,19 +80,19 @@ def select_limit(observations: Mapping[Source, Observation], policy: SelectionPo
 
   if eligible:
     if policy.mode == SelectionMode.ORDERED:
-      selected = eligible[0]
+      selected = next(iter(eligible))
       if (selected == Source.VISION and Source.MAP in eligible and
-          observations[Source.MAP].candidate.speed_mps - observations[Source.VISION].candidate.speed_mps >= VISION_MAP_DEFER_DELTA_MPS - 1e-6):
+          eligible[Source.MAP] - eligible[Source.VISION] >= VISION_MAP_DEFER_DELTA_MPS - 1e-6):
         selected = Source.MAP
     else:
       # Stable source ordering makes equal-limit ties independent of input map order.
       choose = max if policy.mode == SelectionMode.HIGHEST else min
-      selected = choose(eligible, key=lambda source: observations[source].candidate.speed_mps)
+      selected = choose(eligible, key=eligible.__getitem__)
     reason = "primary"
   elif policy.online_fallback:
     considered += (Source.ONLINE,)
     consider(Source.ONLINE)
-    selected = eligible[0] if eligible else None
+    selected = next(iter(eligible)) if eligible else None
     reason = "online_fallback" if selected is not None else "no_candidate"
   else:
     selected = None

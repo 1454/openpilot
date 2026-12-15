@@ -1,15 +1,20 @@
+import { WikiHelp } from './wiki-help.js'
 import { GxDialog } from "./dialog.js"
 import { GxState } from "./state.js"
 import { GxNotice } from "./notice.js"
 import { connectionError } from "./polling.js"
 import { GalaxySelect } from "./galaxy-select.js"
 import { reportSave } from "./save-feedback.js"
+import { bluetoothConnection } from "./bluetooth-notice.js"
+import { refreshRestartNeeds } from "./restart-needs.js"
 
 // Read-only model identity; a saved label never proves what modeld loaded.
 export class ModelStatusFeed {
   constructor({ publish, unauthorized = () => {}, fetcher = (...args) => fetch(...args),
-                later = (fn, ms) => setTimeout(fn, ms), cancel = (id) => clearTimeout(id) }) {
+                later = (fn, ms) => setTimeout(fn, ms), cancel = (id) => clearTimeout(id), bluetooth = bluetoothConnection() }) {
     Object.assign(this, { publish, unauthorized, fetcher, later, cancel })
+    // Bluetooth shares one slow link with the Home monitor.
+    this.timing = bluetooth ? { timeout: 10000, stale: 15000, interval: 4000 } : { timeout: 2500, stale: 1500, interval: 1000 }
     this.active = false
     this.generation = 0
     this.displayGeneration = 0
@@ -44,7 +49,7 @@ export class ModelStatusFeed {
     this.poll = null
     const request = new AbortController()
     this.request = request
-    const timeout = this.later(() => request.abort(), 2500)
+    const timeout = this.later(() => request.abort(), this.timing.timeout)
     try {
       const response = await this.fetcher("./api/models/status", { signal: request.signal, cache: "no-store" })
       if (!this.active || generation !== this.generation || request.signal.aborted) return
@@ -78,7 +83,7 @@ export class ModelStatusFeed {
         if (this.active && displayGeneration === this.displayGeneration) {
           this.publish({ status: "stale", data: null, error: "" })
         }
-      }, 1500)
+      }, this.timing.stale)
     } catch (error) {
       if (this.active && generation === this.generation) {
         this.displayGeneration++
@@ -89,7 +94,7 @@ export class ModelStatusFeed {
     } finally {
       this.cancel(timeout)
       if (generation === this.generation) this.request = null
-      if (this.active && generation === this.generation) this.poll = this.later(() => this.load(), 1000)
+      if (this.active && generation === this.generation) this.poll = this.later(() => this.load(), this.timing.interval)
     }
   }
 }
@@ -366,6 +371,7 @@ export class ModelManagerFeed {
     if (typeof data.view === "string") payload.view = data.view
     this.saving = true
     const result = await this.requestJson(actionPaths[action], payload)
+    if (actionPaths[action] === "active") refreshRestartNeeds()
     if (!this.active) return null
     this.saving = false
     const error = this.lastError
@@ -523,7 +529,7 @@ const ModelDownloadProgress = {
 
 export const ModelsPage = {
   name: "ModelsPage",
-  components: { GxDialog, GxState, GalaxySelect, GxNotice, ModelDownloadProgress },
+  components: { WikiHelp, GxDialog, GxState, GalaxySelect, GxNotice, ModelDownloadProgress },
   props: {
     mode: { type: String, required: true },
     unauthorized: { type: Function, required: true },
@@ -531,7 +537,7 @@ export const ModelsPage = {
   },
   data() {
     return {
-      polarisAbout: false, loading: true, error: "", message: "", trackingProgress: false, busy: "", selectionUncertain: true, disposed: false,
+      showAllModels: false, polarisAbout: false, loading: true, error: "", message: "", trackingProgress: false, busy: "", selectionUncertain: true, disposed: false,
       sortMode: "release_date", userFilter: "all", communityFilter: "all", tab: readTab(), pairableFilter: false, search: "", failureDismissed: false,
       models: [], currentModel: "", activeSmallModel: "", activeBigModel: "", capabilities: {},
       summary: { installed: 0, missing: 0, total: 0 }, status: { isOnroad: true },
@@ -587,6 +593,7 @@ export const ModelsPage = {
         .sort((a, b) => (MODEL_SORTS[this.sortMode]?.(a, b) || 0) ||
           (a.label || a.value).localeCompare(b.label || b.value, undefined, { sensitivity: "base", numeric: true }))
     },
+    visibleModels() { return this.showAllModels ? this.sorted : this.sorted.slice(0, 15) },
     progressInfo() {
       const info = describeProgress(this.status, this.models)
       if (this.status.downloading === true) return this.status.refreshing === true && !this.status.downloadProgress ? { ...info, indeterminate: true, title: "Checking the model catalog" } : info
@@ -634,6 +641,12 @@ export const ModelsPage = {
     labLocked() { return !this.lab || this.lab.download?.downloading },
   },
   watch: {
+    sortMode() { this.showAllModels = false },
+    userFilter() { this.showAllModels = false },
+    communityFilter() { this.showAllModels = false },
+    tab() { this.showAllModels = false },
+    pairableFilter() { this.showAllModels = false },
+    search() { this.showAllModels = false },
     "status.downloading"(value) { if (value) this.failureDismissed = false },
     loading(value) { if (!value) this.focusLaboratory() },
   },
@@ -783,6 +796,9 @@ export const ModelsPage = {
       const series = typeof model?.series === "string" ? model.series.trim().toLowerCase() : ""
       return series === "polaris" || series === "polaris series" || ["spz_polaris_r3a", "spz_polaris_r3b"].includes(model?.value)
     },
+    isChronos(model) {
+      return ["chronos", "chronos-1-1"].includes(model?.value)
+    },
     polarisTitleParts(model) {
       const label = model.label || model.value
       const emoji = label.search(/\p{Extended_Pictographic}/u)
@@ -890,7 +906,8 @@ export const ModelsPage = {
 
       <template v-else>
         <header class="gx-settings__header gx-page-header"><div><h2>Models</h2>
-          <p>Choose what drives your car, pair models, and manage downloads.</p></div></header>
+          <p>Choose what drives your car, pair models, and manage downloads.</p></div>
+        <WikiHelp /></header>
         <GxNotice v-if="message" tone="info">{{ message }}</GxNotice>
         <GxNotice v-if="error" tone="danger" title="Models">{{ error }}</GxNotice>
         <GxNotice v-if="status.isOnroad" tone="warn">Selections apply next onroad cycle. Park before downloading models or changing Jetlink.</GxNotice>
@@ -1048,7 +1065,7 @@ export const ModelsPage = {
 
           <div v-if="!sorted.length" class="gx-empty">No models match these filters. <button type="button" class="gx-btn gx-btn--tonal" @click="clearFilters">Show all models</button></div>
           <ul v-else class="gx-model-list" aria-label="Models">
-            <li class="gx-model-item" :class="{'gx-model-item--pair': driveMode === 'pair', 'gx-model-card--polaris': isPolaris(m), 'gx-model-card--selected': rowState(m) === 'active'}" v-for="m in sorted" :key="m.value">
+            <li class="gx-model-item" :class="{'gx-model-item--pair': driveMode === 'pair', 'gx-model-card--polaris': isPolaris(m), 'gx-model-card--chronos': isChronos(m), 'gx-model-card--selected': rowState(m) === 'active'}" v-for="m in visibleModels" :key="m.value">
               <template v-if="driveMode === 'pair'">
                 <div class="gx-model-item__row gx-model-item__row--pair">
                   <div class="gx-model-item__ver">
@@ -1057,7 +1074,7 @@ export const ModelsPage = {
                   <div class="gx-model-item__main">
                     <div class="gx-model-item__title">
                       <strong v-if="isPolaris(m)" :title="m.value"><span class="gx-model-card__title">{{ polarisTitleParts(m)[0] }}</span><span>{{ polarisTitleParts(m)[1] }}</span></strong>
-                      <strong v-else :title="m.value">{{ m.label || m.value }}</strong>
+                      <strong v-else :title="m.value" :class="{'gx-model-card__title': isChronos(m)}">{{ m.label || m.value }}</strong>
                       <button v-if="isPolaris(m)" type="button" class="gx-icon-btn gx-model-about" aria-label="About Polaris models" title="About Polaris models" @click="polarisAbout = true"><i class="bi bi-question-circle" aria-hidden="true"></i></button>
                     </div>
                     <div class="gx-model-item__meta">
@@ -1069,7 +1086,9 @@ export const ModelsPage = {
                       <span v-if="isPairable(m)" class="gx-model-tag gx-model-tag--pair" title="An eGPU variant is published, so this model can be part of a model pair"><i aria-hidden="true" class="bi bi-bezier2"></i> Pairable</span>
                       <span v-else class="gx-chip">Single-model only</span>
                       <span v-if="isPolaris(m)" class="gx-chip gx-polaris-badge"><span class="gx-polaris-badge__star" aria-hidden="true">✦</span> StarPilot Custom</span>
+                      <span v-if="isChronos(m)" class="gx-chip gx-chronos-badge"><span class="gx-polaris-badge__star" aria-hidden="true">✦</span> Chubbs Custom</span>
                       <span v-if="m.communityFavorite" class="gx-chip">Community Favorite</span>
+                      <span v-if="m.upstreamMaster === true" class="gx-chip" title="Appeared on upstream openpilot master. This does not imply a stable release or endorsement.">Upstream Master</span>
                     </div>
                   </div>
                   <div class="gx-model-item__date">{{ releasedText(m.released) }}</div>
@@ -1146,10 +1165,12 @@ export const ModelsPage = {
                 <div class="gx-model-item__main">
                   <div class="gx-model-item__title">
                     <strong v-if="isPolaris(m)" :title="m.value"><span class="gx-model-card__title">{{ polarisTitleParts(m)[0] }}</span><span>{{ polarisTitleParts(m)[1] }}</span></strong>
-                    <strong v-else :title="m.value">{{ m.label || m.value }}</strong>
+                    <strong v-else :title="m.value" :class="{'gx-model-card__title': isChronos(m)}">{{ m.label || m.value }}</strong>
                     <span v-if="isPolaris(m)" class="gx-chip gx-polaris-badge"><span class="gx-polaris-badge__star" aria-hidden="true">✦</span> StarPilot Custom</span>
                     <button v-if="isPolaris(m)" type="button" class="gx-icon-btn gx-model-about" aria-label="About Polaris models" title="About Polaris models" @click="polarisAbout = true"><i class="bi bi-question-circle" aria-hidden="true"></i></button>
-                    <span v-if="m.communityFavorite" class="gx-chip">Community Favorite</span>
+                    <span v-if="isChronos(m)" class="gx-chip gx-chronos-badge"><span class="gx-polaris-badge__star" aria-hidden="true">✦</span> Chubbs Custom</span>
+                      <span v-if="m.communityFavorite" class="gx-chip">Community Favorite</span>
+                    <span v-if="m.upstreamMaster === true" class="gx-chip" title="Appeared on upstream openpilot master. This does not imply a stable release or endorsement.">Upstream Master</span>
                     <span v-if="pairableFilter && isPairable(m)" class="gx-model-tag gx-model-tag--pair" title="An eGPU variant is published, so this model can be part of a model pair"><i aria-hidden="true" class="bi bi-bezier2"></i> Pairable</span>
                   </div>
                   <div class="gx-model-item__meta">
@@ -1190,16 +1211,19 @@ export const ModelsPage = {
               </div>
             </li>
           </ul>
+          <button v-if="sorted.length > 15" type="button" class="gx-btn gx-btn--tonal" :aria-expanded="showAllModels" @click="showAllModels = !showAllModels">
+            {{ showAllModels ? "Show fewer models" : "Show " + (sorted.length - 15) + " more models" }}
+          </button>
         </section>
 
       </template>
 
       <GxDialog v-if="polarisAbout" labelledby="gx-polaris-about-title" @close="polarisAbout = false">
         <h3 id="gx-polaris-about-title">About Polaris models</h3>
-        <p>Polaris models aren't made or endorsed by comma. They're community fine-tunes of comma's RDFv4.</p>
+        <p>Polaris models aren't made or endorsed by comma. They're community fine-tunes of comma's driving models.</p>
         <p>Turns, everyday steering, gas and brake are each taught by whichever comma model handles them best, with real human drives where none do.</p>
         <p>They're experimental. Stay alert and ready to take over.</p>
-        <p>Tell us how they drive at <a href="https://submit.firestar.link" target="_blank" rel="noopener noreferrer">submit.firestar.link</a>.</p>
+        <p>Tell us how they drive at <a href="https://polaris.firestar.link" target="_blank" rel="noopener noreferrer">polaris.firestar.link</a>.</p>
         <div class="gx-settings__controls gx-actions"><button type="button" class="gx-btn" @click="polarisAbout = false">Got it</button></div>
       </GxDialog>
       <GxDialog v-if="dialog" labelledby="gx-model-dialog-title" @close="finishDialog(false)">

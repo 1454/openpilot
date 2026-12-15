@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from dataclasses import replace
 import math
 
 from openpilot.selfdrive.controls.lib.gas_command import stock_drag_and_area
@@ -263,7 +262,8 @@ class AddedControlsFeature:
         "Batmobile Lead Tracker",
         False,
         allowed,
-        "Track vision leads from distance history before the future and responsive stages. Off leaves stock radar/vision lead selection. Turns off Distance Lead Speed while it is on.",
+        ("Track vision leads from distance history before the future and responsive stages. "
+         "Off leaves stock radar/vision lead selection. Turns off Distance Lead Speed while it is on."),
       ),
       self._bool_row(
         "LeadFutureMotion",
@@ -319,7 +319,8 @@ class AddedControlsFeature:
         "GM1500 Long and Lat Tune",
         False,
         allowed,
-        "Silverado and Sierra only. Uses the GM1500 steering curve, 17.6 ratio, 0.75 center, 0.27 s delay, and the camera gas torque map. Off keeps the current command. Safe Mode forces it off. Does not change panda safety flags.",
+        ("Silverado and Sierra only. Uses the GM1500 steering curve, 17.6 ratio, 0.75 center, 0.27 s delay, "
+         "and the camera gas torque map. Off keeps the current command. Safe Mode forces it off. Does not change panda safety flags."),
       ),
       FeatureRow("heading:added_gas", "Vehicle & Gas Torque", ""),
     ]
