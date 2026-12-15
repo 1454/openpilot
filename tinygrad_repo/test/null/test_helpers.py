@@ -1,9 +1,9 @@
-import ctypes, gzip, unittest, timeit, pickle
+import unittest, gc, ctypes, gzip, timeit, pickle
 from tinygrad import Variable
 from tinygrad.helpers import Context, ContextVar, argfix, colored, word_wrap, mv_address, count, all_same
 from tinygrad.tensor import is_numpy_ndarray
-from tinygrad.helpers import merge_dicts, strip_parens, prod, round_up, fetch, fully_flatten, from_mv, to_mv, polyN, time_to_str, cdiv, cmod, getbits
-from tinygrad.helpers import ceildiv, ansistrip, get_shape
+from tinygrad.helpers import merge_dicts, strip_parens, prod, round_up, fetch, fully_flatten, from_mv, to_mv, time_to_str, cdiv, cmod, getbits
+from tinygrad.helpers import ceildiv, ansistrip, get_shape, polyN, disable_gc
 from tinygrad.tensor import Tensor
 import numpy as np
 
@@ -14,10 +14,6 @@ class TestContextVars(unittest.TestCase):
   ctx = Context()
   def setUp(self): TestContextVars.ctx.__enter__()
   def tearDown(self): TestContextVars.ctx.__exit__()
-
-  def test_initial_value_is_set(self):
-    _TMP = ContextVar("_TMP", 5)
-    self.assertEqual(_TMP.value, 5)
 
   def test_cannot_recreate(self):
     _TMP2 = ContextVar("_TMP2", 1)
@@ -46,11 +42,6 @@ class TestContextVars(unittest.TestCase):
       # Assignment in another module.
       exec('from tinygrad.helpers import ContextVar;B = ContextVar("B", 0);B.value = 3;', {}) # pylint:disable=exec-used
 
-  def test_context_assignment(self):
-    with Context(VARIABLE=1):
-      self.assertEqual(VARIABLE.value, 1)
-    self.assertEqual(VARIABLE.value, 0)
-
   def test_unknown_param_to_context(self):
     with self.assertRaises(KeyError):
       with Context(SOMETHING_ELSE=1):
@@ -76,6 +67,13 @@ class TestContextVars(unittest.TestCase):
 
     self.assertEqual(VARIABLE.value, 0)
     test()
+    self.assertEqual(VARIABLE.value, 0)
+
+  def test_decorator_recursive(self):
+    @Context(VARIABLE=1)
+    def test(n):
+      if n: test(n-1)
+    test(2)
     self.assertEqual(VARIABLE.value, 0)
 
   def test_context_exit_reverts_updated_values(self):
@@ -146,6 +144,8 @@ class TestCeilDiv(unittest.TestCase):
     v = Variable('v', 11, 100)
     result = ceildiv(v - 5, 6)
     self.assertEqual(result.render(), "(v//6)")
+  def test_float(self):
+    self.assertEqual(ceildiv(3, 0.6), 5)
 
 class TestCount(unittest.TestCase):
   def test_count_basic(self):
@@ -241,30 +241,6 @@ class TestMemoryview(unittest.TestCase):
     mv = to_mv(ctypes.addressof(ct), len(base))
     mv[0] = 2
     assert base[0] == 2
-
-  @unittest.skip("allocates tons of memory")
-  def test_to_mv(self):
-    sizes = [
-      (16, "16 B"),
-      (64, "64 B"),
-      (256, "256 B"),
-      (1024, "1 KB"),
-      (4 * 1024, "4 KB"),
-      (16 * 1024, "16 KB"),
-      (64 * 1024, "64 KB"),
-      (256 * 1024, "256 KB"),
-      (1 * 1024 * 1024, "1 MB"),
-      (10 * 1024 * 1024, "10 MB"),
-      (200 * 1024 * 1024, "200 MB"),
-    ]
-
-    for sz, label in sizes:
-      buf = np.random.randint(0, 256, sz, dtype=np.uint8)
-      ptr = buf.ctypes.data
-
-      iters = 100_000
-      t_us = timeit.timeit(lambda: to_mv(ptr, sz), number=iters) * 1e6 / iters
-      print(f"Size {label:>9} | Time: {t_us:8.3f} µs")
 
   def test_speed_from_mv_vs_mv_address(self):
     x = memoryview(bytearray(1))
@@ -408,6 +384,20 @@ class TestIsNumpyNdarray(unittest.TestCase):
   def test_tensor(self):
     self.assertFalse(is_numpy_ndarray(Tensor([1, 2, 3])))
     self.assertFalse(is_numpy_ndarray(Tensor(np.array([1, 2, 3]))))
+
+class TestDisableGC(unittest.TestCase):
+  def test_recursive_decorator(self):
+    was_enabled = gc.isenabled()
+    @disable_gc()
+    def recurse(depth:int):
+      self.assertFalse(gc.isenabled())
+      if depth: recurse(depth-1)
+      self.assertFalse(gc.isenabled())
+    try:
+      recurse(2)
+      self.assertEqual(gc.isenabled(), was_enabled)
+    finally:
+      (gc.enable if was_enabled else gc.disable)()
 
 if __name__ == '__main__':
   unittest.main()

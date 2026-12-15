@@ -1,4 +1,5 @@
-#pragma once
+#ifndef BOARD_BOARDS_TRES_H
+#define BOARD_BOARDS_TRES_H
 
 #include "board_declarations.h"
 
@@ -118,10 +119,6 @@ static void tres_init(void) {
   tres_set_bootkick(BOOT_BOOTKICK);
   set_gpio_mode(GPIOC, 12, MODE_OUTPUT);
 
-  // SOM debugging UART
-  gpio_uart7_init();
-  uart_init(&uart_ring_som_debug, 115200);
-
   // fan setup
   set_gpio_alternate(GPIOC, 8, GPIO_AF2_TIM3);
 
@@ -157,10 +154,8 @@ board board_tres = {
   .has_spi = true,
   .has_fan = true,
   .avdd_mV = 1800U,
-  .fan_stall_recovery = false,
   .fan_enable_cooldown_time = 3U,
   .init = tres_init,
-  .init_bootloader = unused_init_bootloader,
   .enable_can_transceiver = tres_enable_can_transceiver,
   .led_GPIO = {GPIOE, GPIOE, GPIOE},
   .led_pin = {4, 3, 2},
@@ -174,3 +169,5 @@ board board_tres = {
   .read_som_gpio = tres_read_som_gpio,
   .set_amp_enabled = unused_set_amp_enabled
 };
+
+#endif  // BOARD_BOARDS_TRES_H

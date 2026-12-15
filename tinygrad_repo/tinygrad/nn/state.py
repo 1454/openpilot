@@ -1,9 +1,9 @@
-import json, math, pathlib, struct, functools, io, zlib
+import json, pathlib, struct, functools, io, zlib
 from collections import OrderedDict
 from typing import Any, Callable, BinaryIO, Iterable, cast
 from tinygrad.tensor import Tensor
 from tinygrad.dtype import dtypes
-from tinygrad.helpers import prod, argsort, DEBUG, Timing, GlobalCounters, tqdm, round_up, T, strides_for_shape, CHUNK_SIZE
+from tinygrad.helpers import prod, DEBUG, Timing, GlobalCounters, tqdm, round_up, T, strides_for_shape
 
 class TensorIO(io.RawIOBase, BinaryIO):
   def __init__(self, t: Tensor):
@@ -83,59 +83,6 @@ def safe_save(tensors:dict[str, Tensor], fn:str, metadata:dict[str, Any]|None=No
   t[0:8].bitcast(dtypes.int64).assign([len(j)])
   t[8:8+len(j)].assign(list(j.encode('utf-8')))
   for k,v in safe_load(t).items(): v.assign(tensors[k])
-
-# tinyfs
-
-def fs_store(t:Tensor) -> Tensor:
-  """
-  Store a tensor to storage.
-  """
-  # TODO: this should work locally as well
-  data = t.contiguous().flatten().bitcast(dtypes.uint8)
-
-  # pad to a multiple of 1mb
-  if (tsize := data.shape[0]) % CHUNK_SIZE != 0: data = data.pad((0, CHUNK_SIZE - tsize % CHUNK_SIZE))
-  size = data.shape[0]
-
-  base_chunks = math.ceil(size / CHUNK_SIZE)
-  tree_depth = math.ceil(math.log(base_chunks, CHUNK_SIZE // 16))
-
-  to_device = "CPU" if isinstance(t.device, str) and t.device.startswith("DISK") else t.device
-
-  level_chunks = base_chunks
-  for _ in range(tree_depth + 1):
-    # assign data into tinyfs:store and read back hashes
-    data = Tensor.empty(data.shape[0], dtype=dtypes.uint8, device="tinyfs:store").assign(data)[:level_chunks * 16].to(to_device)
-    if (tsize := data.shape[0]) % CHUNK_SIZE != 0: data = data.pad((0, CHUNK_SIZE - tsize % CHUNK_SIZE))
-    level_chunks = math.ceil(data.shape[0] / CHUNK_SIZE)
-
-  return data[:16].contiguous()
-
-def fs_load(t:Tensor, size:int) -> Tensor:
-  """
-  Load a tensor from storage.
-
-  t should be a tensor of the hash to load
-  """
-  # TODO: this should work locally as well
-  assert t.dtype == dtypes.uint8, "hash is expected to be uint8"
-  h = t.contiguous().flatten()
-  assert h.shape[0] == 16, "expected hash"
-
-  base_chunks = math.ceil(size / CHUNK_SIZE)
-  tree_depth = math.ceil(math.log(base_chunks, CHUNK_SIZE // 16))
-  data, level_chunks = h, 0
-  for i in reversed(range(tree_depth + 1)):
-    # if not last level, its still hashes
-    if i > 0 or tree_depth == 0:
-      level_chunks = max(1, math.ceil(base_chunks / (CHUNK_SIZE // 16)**(i-1)))
-      out_sz = 16 * level_chunks
-    else: out_sz = CHUNK_SIZE * level_chunks
-    # assign hash into tinyfs:load and read back data
-    (load:=Tensor.empty(out_sz, dtype=dtypes.uint8, device="tinyfs:load"))[:data.shape[0]].assign(data)
-    data = load
-
-  return data.to(t.device)[:size]
 
 # state dict
 
@@ -272,26 +219,17 @@ def torch_load(t:Tensor) -> dict[str, Tensor]:
   storage_source: dict[str|int, Tensor] = {}
   lens: dict[str|int, int] = {}
 
-  def _rebuild_tensor(storage, storage_offset, size, stride):
-    return _rebuild_tensor_v2(storage, storage_offset, size, stride)
-
   def _rebuild_tensor_v2(storage, storage_offset, size, stride, requires_grad=None, backward_hooks=None, metadata=None):
     #print(storage, storage_offset, size, stride, requires_grad, backward_hooks, metadata)
     lens[storage[2]] = storage[4] * storage[1].itemsize
     if storage[2] not in storage_source: return None
-    byte_start, byte_end = storage_offset*storage[1].itemsize, (storage_offset + prod(size))*storage[1].itemsize
+    byte_start = storage_offset*storage[1].itemsize
+    byte_end = byte_start + (1 + sum((s-1)*st for s,st in zip(size, stride)) if prod(size) else 0)*storage[1].itemsize
     ret = storage_source[storage[2]][byte_start:byte_end].bitcast(storage[1])
 
-    # 7 lines to deal with permuted tensors. NOTE: this currently requires reading off the disk
-    shape_strides = [(s, st) for s,st in zip(size, stride) if s != 1]
-    permute_indexes = [len(shape_strides)-1-y for y in argsort([x[1] for x in shape_strides])]
-    if tuple(permute_indexes) != tuple(range(len(permute_indexes))):
-      intermediate_shape = tuple([shape_strides[x][0] for x in argsort(permute_indexes)])
-      assert tuple([shape_strides[i][1] for i in argsort(permute_indexes)]) == strides_for_shape(intermediate_shape), "nonpermutable strides"
-      if DEBUG >= 3: print(f"WARNING: this torch load is slow. to permute {intermediate_shape} with {permute_indexes}")
-      assert storage[1] != dtypes.bfloat16, "can't permute BF16"
-      # TODO: find a nice way to support all movement ops on disktensors
-      ret = ret.to(None).reshape(intermediate_shape).permute(permute_indexes)
+    if prod(size) and tuple(st for s,st in zip(size, stride) if s != 1) != strides_for_shape(tuple(s for s in size if s != 1)):
+      ret = ret.to(None)
+      for s,st in zip(size, stride): ret = ret.unfold(-1, ret.shape[-1]-(s-1)*st, max(st, 1)).expand(*ret.shape[:-1], s, -1)
 
     return ret.reshape(size)
 
@@ -301,7 +239,7 @@ def torch_load(t:Tensor) -> dict[str, Tensor]:
   deserialized_objects: dict[str, Any] = {}
   intercept = {"HalfStorage": dtypes.float16, "FloatStorage": dtypes.float32, "BFloat16Storage": dtypes.bfloat16,
                "IntStorage": dtypes.int32, "BoolStorage": dtypes.bool,
-               "LongStorage": dtypes.int64, "_rebuild_tensor": _rebuild_tensor, "_rebuild_tensor_v2": _rebuild_tensor_v2,
+               "LongStorage": dtypes.int64, "_rebuild_tensor": _rebuild_tensor_v2, "_rebuild_tensor_v2": _rebuild_tensor_v2,
                "FloatTensor": None, "Parameter": Parameter}
   whitelist = {"torch", "collections", "numpy", "_codecs"}  # NOTE: this is not for security, only speed
   class Dummy: pass

@@ -1,13 +1,5 @@
-from types import SimpleNamespace
-
 import pytest
-
 from opendbc.car.subaru.avh import AVH_REQUEST, AVH_STATUS, INPUTS, AvhStartup, avh_request, checksum
-from opendbc.car.subaru.carcontroller import CarController
-from opendbc.car.subaru.interface import CarInterface
-from opendbc.car.subaru.values import CAR, SubaruSafetyFlags
-from opendbc.car import Bus
-
 
 def sample(address, counter):
   data = bytearray(8)
@@ -22,7 +14,6 @@ def sample(address, counter):
     data[2] = 8
   data[0] = checksum(address, data)
   return bytes(data)
-
 
 def prepare(fast_counter_step=1):
   policy = AvhStartup()
@@ -39,30 +30,36 @@ def prepare(fast_counter_step=1):
   assert sent == [avh_request(frames[AVH_REQUEST][1], 1)]
   return policy, frames
 
-
 def test_captured_legacy_press_bytes():
   template = bytes.fromhex('5b0b000100800e00')
   assert avh_request(template, 1) == (0x6BB, bytes.fromhex('5e0c020100800e00'), 1)
   assert avh_request(template, 2) == (0x6BB, bytes.fromhex('5f0d020100800e00'), 1)
+  assert avh_request(template, 3) == (0x6BB, bytes.fromhex('600e020100800e00'), 1)
+  assert avh_request(template, 4) == (0x6BB, bytes.fromhex('610f020100800e00'), 1)
   wrap = sample(AVH_REQUEST, 15)
   assert avh_request(wrap, 1)[1][1] == 0
   assert avh_request(wrap, 2)[1][1] == 1
+  assert avh_request(wrap, 3)[1][1] == 2
+  assert avh_request(wrap, 4)[1][1] == 3
 
-
-def test_two_frames_only_and_no_retry():
+def test_four_frames_only_and_no_retry():
   policy, frames = prepare()
   assert policy.update(110.04, frames, True, True, False) == []
   assert policy.update(110.06, frames, True, True, False) == [avh_request(frames[AVH_REQUEST][1], 2)]
-  assert policy.update(110.07, frames, True, True, False) == []
+  assert policy.update(110.10, frames, True, True, False) == []
+  assert policy.update(110.12, frames, True, True, False) == [avh_request(frames[AVH_REQUEST][1], 3)]
+  assert policy.update(110.16, frames, True, True, False) == []
+  assert policy.update(110.18, frames, True, True, False) == [avh_request(frames[AVH_REQUEST][1], 4)]
+  assert policy.update(110.20, frames, True, True, False) == []
   assert policy.update(111, frames, True, True, False) == []
-
 
 def test_controller_snapshots_may_skip_fast_can_samples():
   policy, frames = prepare(fast_counter_step=2)
   assert policy.update(110.06, frames, True, True, False) == [avh_request(frames[AVH_REQUEST][1], 2)]
+  assert policy.update(110.12, frames, True, True, False) == [avh_request(frames[AVH_REQUEST][1], 3)]
+  assert policy.update(110.18, frames, True, True, False) == [avh_request(frames[AVH_REQUEST][1], 4)]
 
-
-@pytest.mark.parametrize('reason', ['late', 'new_template', 'manual', 'ack', 'moving', 'gas', 'gear', 'invalid', 'disabled', 'engaged', 'stale'])
+@pytest.mark.parametrize('reason', ['late','new_template','manual','ack','moving','gas','gear','invalid','disabled','engaged','stale'])
 def test_followup_aborts_permanently(reason):
   policy, frames = prepare()
   address, offset, value = {
@@ -84,29 +81,51 @@ def test_followup_aborts_permanently(reason):
   assert policy.update(111, frames, True, True, False) == []
 
 
-def test_only_legacy_has_avh_safety_permission():
-  for car in CAR:
-    cp = CarInterface.get_non_essential_params(car)
-    assert bool(cp.safetyConfigs[0].safetyParam & SubaruSafetyFlags.AVH_STARTUP) == (car == CAR.SUBARU_LEGACY_2025)
+def test_skips_state_change_and_50ms_burst_waits_for_steady_heartbeat():
+  policy = AvhStartup()
+  frames = {}
+  counter = 0
+  fast_counter = 0
+  for tick in range(100):
+    now = 100.0 + tick / 10
+    fast_counter = tick
+    for address in INPUTS:
+      if address != AVH_REQUEST or tick % 10 == 0:
+        if address == AVH_REQUEST:
+          counter += 1
+        c = counter if address == AVH_REQUEST else fast_counter
+        frames[address] = (now, sample(address, c))
+    assert policy.update(now, frames, True, True, False) == []
 
+  # Event transition (byte 6 changes) -> 1st burst frame at 109.95s, then 50ms burst at 110.00, 110.05, 110.10 (10s met mid-burst).
+  for offset, changed in ((109.95, True), (110.00, False), (110.05, False), (110.10, False)):
+    counter += 1
+    fast_counter += 1
+    data = bytearray(sample(AVH_REQUEST, counter))
+    data[6] = 0x0F if changed else 0x0E
+    data[0] = checksum(AVH_REQUEST, data)
+    frames[AVH_REQUEST] = (offset, bytes(data))
+    for address in INPUTS:
+      if address != AVH_REQUEST:
+        frames[address] = (offset, sample(address, fast_counter))
+    assert policy.update(offset, frames, True, True, False) == []
+    assert not policy.done
 
-def test_existing_required_messages_keep_alive_checks():
-  cp = CarInterface.get_non_essential_params(CAR.SUBARU_LEGACY_2025)
-  parser = CarInterface.CarState.get_can_parsers(cp)[Bus.alt]
-  assert not parser.message_states[0x13A].ignore_alive
-  assert not parser.message_states[0x174].ignore_alive
-  assert parser.message_states[AVH_REQUEST].ignore_alive
-  assert parser.message_states[AVH_STATUS].ignore_alive
+  # Wait past 1.20s at 100ms ticks so configured/stable continuity stays intact, then send steady heartbeat at 111.30s.
+  for tick in range(1, 12):
+    now = 110.10 + tick * 0.10
+    fast_counter += 1
+    for address in INPUTS:
+      if address != AVH_REQUEST:
+        frames[address] = (now, sample(address, fast_counter))
+    assert policy.update(now, frames, True, True, False) == []
 
-
-def test_controller_sends_only_when_opted_in():
-  cp = CarInterface.get_non_essential_params(CAR.SUBARU_LEGACY_2025)
-  controller = CarController({}, cp)
-  cc = SimpleNamespace(enabled=False, latActive=False, longActive=False,
-                       actuators=SimpleNamespace(as_builder=lambda: SimpleNamespace(steeringAngleDeg=0)),
-                       hudControl=SimpleNamespace(leadVisible=False), cruiseControl=SimpleNamespace(cancel=False))
-  cs = SimpleNamespace(out=SimpleNamespace(canValid=True), avh_frames={})
-  toggles = SimpleNamespace(subaru_stop_start_off=False, subaru_avh_on=False, subaru_sng=False)
-  controller.frame = 1
-  _, sent = controller.update(cc, cs, 100_000_000_000, toggles)
-  assert not any(m[0] in (AVH_REQUEST, AVH_STATUS) for m in sent)
+  counter += 1
+  fast_counter += 1
+  for address in INPUTS:
+    frames[address] = (111.30, sample(address, counter if address == AVH_REQUEST else fast_counter))
+  assert policy.update(111.30, frames, True, True, False) == [avh_request(frames[AVH_REQUEST][1], 1)]
+  assert policy.update(111.36, frames, True, True, False) == [avh_request(frames[AVH_REQUEST][1], 2)]
+  assert policy.update(111.42, frames, True, True, False) == [avh_request(frames[AVH_REQUEST][1], 3)]
+  assert policy.update(111.48, frames, True, True, False) == [avh_request(frames[AVH_REQUEST][1], 4)]
+  assert policy.done

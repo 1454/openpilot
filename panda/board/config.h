@@ -1,14 +1,7 @@
-#pragma once
+#ifndef BOARD_CONFIG_H
+#define BOARD_CONFIG_H
 
 #include <stdbool.h>
-
-//#define DEBUG
-//#define DEBUG_UART
-//#define DEBUG_USB
-//#define DEBUG_SPI
-//#define DEBUG_FAULTS
-//#define DEBUG_COMMS
-//#define DEBUG_FAN
 
 #define CAN_INIT_TIMEOUT_MS 500U
 #define USBPACKET_MAX_SIZE 0x40U
@@ -18,18 +11,10 @@
 // USB definitions
 #define USB_VID 0x3801U
 
-#ifdef PANDA_JUNGLE
-  #ifdef BOOTSTUB
-    #define USB_PID 0xDDEFU
-  #else
-    #define USB_PID 0xDDCFU
-  #endif
+#ifdef BOOTSTUB
+  #define USB_PID 0xDDEEU
 #else
-  #ifdef BOOTSTUB
-    #define USB_PID 0xDDEEU
-  #else
-    #define USB_PID 0xDDCCU
-  #endif
+  #define USB_PID 0xDDCCU
 #endif
 
 // platform includes
@@ -42,3 +27,5 @@
   // building for tests
   //#include "fake_stm.h"
 #endif
+
+#endif  // BOARD_CONFIG_H

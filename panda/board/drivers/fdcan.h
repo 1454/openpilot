@@ -1,4 +1,7 @@
-#include "fdcan_declarations.h"
+#ifndef BOARD_DRIVERS_FDCAN_H
+#define BOARD_DRIVERS_FDCAN_H
+
+#include "board/drivers/drivers.h"
 
 FDCAN_GlobalTypeDef *cans[PANDA_CAN_CNT] = {FDCAN1, FDCAN2, FDCAN3};
 
@@ -27,6 +30,11 @@ void can_clear_send(FDCAN_GlobalTypeDef *FDCANx, uint8_t can_number) {
     can_health[can_number].can_core_reset_cnt += 1U;
     can_health[can_number].total_tx_lost_cnt += (FDCAN_TX_FIFO_EL_CNT - (FDCANx->TXFQS & FDCAN_TXFQS_TFFL)); // TX FIFO msgs will be lost after reset
     llcan_clear_send(FDCANx);
+    #ifndef PANDA_BODY
+    if (power_save_enabled) {
+      set_power_save_state(true);
+    }
+    #endif
     last_reset = time;
   }
 }
@@ -149,7 +157,7 @@ void process_can(uint8_t can_number) {
 
 // FDFDCANx_IT0 IRQ Handler (RX and errors)
 // blink blue when we are receiving CAN messages
-void can_rx(uint8_t can_number) {
+static void can_rx(uint8_t can_number) {
   FDCAN_GlobalTypeDef *FDCANx = CANIF_FROM_CAN_NUM(can_number);
   uint8_t bus_number = BUS_NUM_FROM_CAN_NUM(can_number);
 
@@ -170,10 +178,10 @@ void can_rx(uint8_t can_number) {
 
     uint32_t RxFIFO0SA = FDCAN_START_ADDRESS + (can_number * FDCAN_OFFSET);
     CANPacket_t to_push;
-    canfd_fifo *fifo;
+    const canfd_fifo *fifo;
 
     // getting address
-    fifo = (canfd_fifo *)(RxFIFO0SA + (rx_fifo_idx * FDCAN_RX_FIFO_0_EL_SIZE));
+    fifo = (const canfd_fifo *)(RxFIFO0SA + (rx_fifo_idx * FDCAN_RX_FIFO_0_EL_SIZE));
 
     bool canfd_frame = ((fifo->header[1] >> 21) & 0x1U);
     bool brs_frame = ((fifo->header[1] >> 20) & 0x1U);
@@ -193,29 +201,60 @@ void can_rx(uint8_t can_number) {
     }
     can_set_checksum(&to_push);
 
-    // forwarding (panda only)
-    int bus_fwd_num = safety_fwd_hook(bus_number, to_push.addr);
-    if (bus_fwd_num < 0) {
-      bus_fwd_num = bus_config[can_number].forwarding_bus;
+    // forwarding
+    CANPacket_t to_send;
+    #ifdef ALLOW_DEBUG
+    bool replaced = false;
+    #endif
+    #ifdef STM32H7
+    mpu_safety_open();
+    #endif
+    #ifdef ALLOW_DEBUG
+    int bus_fwd_num;
+    if (safety_uses_forward_transform(&to_push)) {
+      bus_fwd_num = safety_fwd_output_hook(&to_push, &to_send, &replaced);
+    } else {
+      bus_fwd_num = safety_fwd_packet_hook(&to_push);
     }
-    if (bus_fwd_num != -1) {
-      CANPacket_t to_send;
-
-      to_send.fd = to_push.fd;
-      to_send.returned = 0U;
-      to_send.rejected = 0U;
-      to_send.extended = to_push.extended;
-      to_send.addr = to_push.addr;
-      to_send.bus = to_push.bus;
-      to_send.data_len_code = to_push.data_len_code;
-      (void)memcpy(to_send.data, to_push.data, dlc_to_len[to_push.data_len_code]);
+    #else
+    const int bus_fwd_num = safety_fwd_packet_hook(&to_push);
+    #endif
+    #ifdef STM32H7
+    mpu_safety_close();
+    #endif
+    if (bus_fwd_num >= 0) {
+      #ifdef ALLOW_DEBUG
+      if (!replaced) {
+      #endif
+        to_send.fd = to_push.fd;
+        to_send.returned = 0U;
+        to_send.rejected = 0U;
+        to_send.extended = to_push.extended;
+        to_send.addr = to_push.addr;
+        to_send.bus = to_push.bus;
+        to_send.data_len_code = to_push.data_len_code;
+        (void)memcpy(to_send.data, to_push.data, dlc_to_len[to_push.data_len_code]);
+      #ifdef ALLOW_DEBUG
+      }
+      #endif
       can_set_checksum(&to_send);
-
       can_send(&to_send, bus_fwd_num, true);
       can_health[can_number].total_fwd_cnt += 1U;
     }
 
+    #ifdef PANDA_BODY
+    body_can_rx(&to_push);
+    #endif
+
+    #ifdef STM32H7
+
+    mpu_safety_open();
+
+    #endif
     safety_rx_invalid += safety_rx_hook(&to_push) ? 0U : 1U;
+    #ifdef STM32H7
+    mpu_safety_close();
+    #endif
     ignition_can_hook(&to_push);
 
     led_set(LED_BLUE, true);
@@ -262,8 +301,16 @@ bool can_init(uint8_t can_number) {
     FDCAN_GlobalTypeDef *FDCANx = CANIF_FROM_CAN_NUM(can_number);
     ret &= can_set_speed(can_number);
     ret &= llcan_init(FDCANx);
+    #ifndef PANDA_BODY
+    // Reinitialization must not leave IRQs running on powered-down transceivers.
+    if (power_save_enabled) {
+      set_power_save_state(true);
+    }
+    #endif
     // in case there are queued up messages
     process_can(can_number);
   }
   return ret;
 }
+
+#endif  // BOARD_DRIVERS_FDCAN_H
