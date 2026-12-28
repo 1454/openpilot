@@ -89,6 +89,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"ForceStops", {PERSISTENT, BOOL, "1"}},
     {"NoUploads", {PERSISTENT, BOOL, "0"}},
     {"EndDriverMonitoring", {PERSISTENT, BOOL, "1"}},
+    {"ChillMode", {PERSISTENT, BOOL, "1"}},
     {"SierraLateral", {PERSISTENT, BOOL, "0"}},
     {"Gm1500Tune", {PERSISTENT, BOOL, "0"}},
     {"LeadDistanceVelocity", {PERSISTENT, BOOL, "0"}},

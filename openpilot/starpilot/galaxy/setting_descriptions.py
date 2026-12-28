@@ -232,8 +232,9 @@ DESCRIPTIONS = {
                        "Requires the lead tracker. Bounded to about -2 to +1 m/s and 0.3 m."),
   'LeadResponsiveMotion': ('Add extra slowing when recent range history shows the lead is closing. '
                            'Requires the lead tracker. Can brake more than the lead is actually slowing.'),
-  'E2ESlowingAssist': 'Let model braking slow the car for a slow lead without turning on experimental mode.',
-  'E2ESlowingAcceptedSpeed': 'Also start that assist when the accepted lead speed is under 55 km/h, not only the model speed. Requires E2E slowing assist.',
+  'ChillMode': 'On drives in Chill, following lead vehicles and the set speed. Off drives in End to End all the time.',
+  'E2ESlowingAssist': 'Let model braking slow the car for a slow lead in Chill Mode. End to End already does this.',
+  'E2ESlowingAcceptedSpeed': 'Also start that assist when the accepted lead speed is under 55 km/h, not only the model speed. Requires E2E Slowing Assist and Chill Mode.',
   'LaneChangeFreshSignal': 'Require the turn signal to turn off and on again before another lane change. A signal already on at engagement does not start one.',
   'RoadEdgeLaneAssist': 'Use a qualified road edge as a lane line and keep the learned lane width through brief confidence dips.',
   'SierraLateral': 'Selects the batmobile lateral parameter set on Silverado and Sierra and raises the high-speed steering limit.',

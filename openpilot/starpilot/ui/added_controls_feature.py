@@ -19,6 +19,7 @@ SIERRA_CENTER_TO_FRONT_RATIO = 0.75
 STOCK_AIR_DENSITY = 1.225
 
 TOGGLE_KEYS = (
+  "ChillMode",
   "EndDriverMonitoring",
   "LeadDistanceVelocity",
   "BatmobileLeadTracker",
@@ -243,6 +244,14 @@ class AddedControlsFeature:
     rows: list[FeatureRow] = [
       FeatureRow("heading:added_toggles", "Toggles", ""),
       self._bool_row(
+        "ChillMode",
+        "Chill Mode",
+        True,
+        allowed,
+        ("On drives in Chill, following lead vehicles and the set speed. Off drives in End to End all the time. "
+         "A change made while cruise is engaged starts after you disengage."),
+      ),
+      self._bool_row(
         "EndDriverMonitoring",
         "End Driver Monitoring",
         True,
@@ -284,14 +293,14 @@ class AddedControlsFeature:
         "E2E Slowing Assist",
         False,
         allowed,
-        "Let model braking slow the car for a slow lead without turning on experimental mode.",
+        "Let model braking slow the car for a slow lead in Chill Mode. End to End already does this.",
       ),
       self._bool_row(
         "E2ESlowingAcceptedSpeed",
         "E2E Accepted Lead Speed",
         False,
         allowed,
-        "Also start that assist when the accepted lead speed is under 55 km/h, not only the model speed. Requires E2E slowing assist.",
+        "Also start that assist when the accepted lead speed is under 55 km/h, not only the model speed. Requires E2E Slowing Assist and Chill Mode.",
       ),
       self._bool_row(
         "LaneChangeFreshSignal",

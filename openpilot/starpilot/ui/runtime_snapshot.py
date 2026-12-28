@@ -28,6 +28,7 @@ from openpilot.starpilot.conditional_mode.manual import TRAFFIC_MODE_ACTION, rea
 from openpilot.starpilot.feature_capabilities import lateral_supported, longitudinal_supported
 from openpilot.starpilot.aol.wire import INTENT_SERVICE, decode_intent
 from openpilot.starpilot.conditional_mode.projection import paired_clocks_ns
+from openpilot.starpilot.chill_mode import read_chill
 from openpilot.starpilot.conditional_mode.runtime_settings import ConditionalSettingsOwner, experimental_available
 from openpilot.starpilot.conditional_mode.status import settings_fingerprint
 from openpilot.starpilot.longitudinal.profile_runtime import read_traffic_settings
@@ -365,6 +366,7 @@ class RuntimeSnapshotAdapter:
     self._initial_gas = False
     self._conditional_choice: ModeChoice | None = None
     self._saved_e2e: bool | None = None
+    self._saved_chill = True
     self._conditional_read_ns: int | None = None
     self._saved_safe_mode = False
     self._display_cp = None
@@ -510,6 +512,7 @@ class RuntimeSnapshotAdapter:
       self._turn_initiation = _flag(self.ui_state.params, "AutomaticTurnInitiation")
       self._show_curve_status = _flag(self.ui_state.params, "ShowCSCStatus")
       self._saved_safe_mode = _flag(self.ui_state.params, "SafeMode")
+      self._saved_chill = read_chill(self.ui_state.params, self._saved_chill)
       try:
         raw, readable = read_saved(self.ui_state.params, "SLCOffsetSchedule", offset_document.MAX_DOCUMENT_BYTES)
         offsets = offset_document.decode(raw) if readable and raw is not None else None
@@ -522,7 +525,7 @@ class RuntimeSnapshotAdapter:
     ui, params = self.ui_state, self.ui_state.params
     if getattr(ui, "replay_clock", None) is None:
       self._conditional_choice = ModeChoice.STOCK
-      self._saved_e2e = experimental_available(ui.CP) and not self._saved_safe_mode
+      self._saved_e2e = experimental_available(ui.CP) and not self._saved_safe_mode and not self._saved_chill
     elif (self._conditional_read_ns is None or now_ns < self._conditional_read_ns or
         now_ns - self._conditional_read_ns >= 1_000_000_000):
       # A route with no recorded preference must not acquire the live Automatic default.
@@ -1138,7 +1141,7 @@ class RuntimeSnapshotAdapter:
                      description=home_description(_text(params, "UpdaterCurrentDescription")),
                      mode=(HomeMode.CONDITIONAL_EXPERIMENTAL if self._conditional_choice is ModeChoice.CEM else
                            HomeMode.CONDITIONAL_CHILL if self._conditional_choice is ModeChoice.CCM else
-                           HomeMode.EXPERIMENTAL if experimental else HomeMode.CHILL if replay is not None else None),
+                           HomeMode.EXPERIMENTAL if experimental else HomeMode.CHILL if replay is not None or self._saved_chill else None),
                      experimental_enabled=experimental, experimental_available=False,
                      stats=self.home_stats(bool(ui.is_metric)) if mode == ShellMode.HOME and self.home_stats is not None else None,
                      paired=bool(ui.prime_state.is_paired()), network=network, network_strength=strength,

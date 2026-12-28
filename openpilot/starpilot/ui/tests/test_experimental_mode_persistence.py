@@ -26,6 +26,8 @@ class TestExperimentalPersistence(unittest.TestCase):
     self.params = Params(directory.name)
     self.params.put("ConditionalModeConfig", json.loads(stock_document()), block=True)
     self.params.put_bool("AlphaLongitudinalEnabled", True, block=True)
+    # Off selects the always-on End to End behavior this file covers.
+    self.params.put_bool("ChillMode", False, block=True)
     self.cp = stock(True)
     self.owner = FeatureSettingsOwner(self.params, lambda _group: True,
       vehicle_fingerprint=lambda: self.cp.carFingerprint, vehicle_params=lambda: self.cp)

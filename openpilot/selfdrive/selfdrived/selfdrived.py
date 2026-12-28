@@ -77,6 +77,7 @@ from openpilot.starpilot.feature_capabilities import lateral_supported
 from openpilot.starpilot.controllers.mode_actions import SwitchbackStatusOwner, SwitchbackCooldown, ModeActionOwner
 from openpilot.starpilot.conditional_mode.runtime_settings import experimental_available
 from openpilot.starpilot.saved_source import read_saved
+from openpilot.starpilot.chill_mode import read_chill
 from openpilot.starpilot.feature_runtime import enabled as feature_enabled
 from openpilot.starpilot.car.volkswagen.aol import known_mqb_park_pause, mqb_esc_off_lateral_only, mqb_esc_state_current
 from openpilot.starpilot.nostalgia import LONGITUDINAL_ONLY_EVENTS, aol_no_entry, paddle_cancel, physical_cancel, saved_enabled as nostalgia_saved_enabled
@@ -378,6 +379,7 @@ class SelfdriveD:
     self.not_running_prev = None
     self.experimental_mode = False
     self.requested_experimental_mode = False
+    self.chill_mode = read_chill(self.params)
     self.personality = self._personality_param = self.params.get("LongitudinalPersonality", return_default=True)
     self.toyota_dashboard_gap = dashboard_gap_enabled(self.CP, self.params)
     from openpilot.starpilot.car.tesla.follow_dial import capable as tesla_dial_capable
@@ -2946,7 +2948,12 @@ class SelfdriveD:
   def refresh_saved_driving_mode(self, now_ns: int):
     # Safe Mode keeps the existing conservative longitudinal fallback.
     safe, readable = read_saved(self.params, 'SafeMode', 8)
-    self.requested_experimental_mode = readable and safe in (None, b'0') and experimental_available(self.CP)
+    # Chill keeps every other setting active, unlike Safe Mode. A change saved while
+    # cruise is engaged waits for the next disengagement, so the mode never flips mid-drive.
+    if not self.enabled:
+      self.chill_mode = read_chill(self.params, self.chill_mode)
+    self.requested_experimental_mode = (readable and safe in (None, b'0') and not self.chill_mode and
+                                        experimental_available(self.CP))
 
   def _refresh_chestnut_status(self) -> None:
     self.chestnut_loading = self.params.get_bool("ChestnutLoading")

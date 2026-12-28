@@ -109,6 +109,7 @@ def test_pe_experimental_preference_survives_exact_long_stock_long_restart():
     saved.put('ConditionalModeConfig', json.loads(stock_document()), block=True)
     saved.put_bool('ExperimentalMode', True, block=True)
     saved.put_bool('AlphaLongitudinalEnabled', True, block=True)
+    saved.put_bool('ChillMode', False, block=True)
     stock = params()
     long = candidate(stock, enabled=True, is_release=False)
     for cp, expected in ((long, True), (stock, False), (long, True)):

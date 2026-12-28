@@ -20,6 +20,7 @@
   "BlindSpotMetrics",
   "CameraView",
   "CenterToFrontRatio",
+  "ChillMode",
   "CoastDownhills",
   "ConvergeToSetSpeed",
   "CurveSpeedController",
