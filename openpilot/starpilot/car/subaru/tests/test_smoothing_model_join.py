@@ -62,7 +62,8 @@ def test_actual_common_join_once_and_acceleration_unchanged(owner, tau, kona_tau
   paired_action = function(outputs, previous, .2, .2, 2.) if owner == 'laboratory' else None
   scope = {'model': model, 'LaboratoryPair': LaboratoryPair, 'laboratory_action': paired_action, 'model_output': outputs, 'prev_action': previous,
            'lat_action_t': .2, 'long_action_t': .2, 'v_ego': 2., 'subaru_tau': tau,
-           'volkswagen_tau': 0., 'kona_tau': kona_tau, 'bolt_tau': 0., 'preap_tau': 0., 'filter_action': filter_action}
+           'volkswagen_tau': 0., 'kona_tau': kona_tau, 'bolt_tau': 0., 'preap_tau': 0., 'filter_action': filter_action,
+           'blinkers_active': False, 'lane_policy_enabled': False, 'lateral_active': False, 'steering_pressed': False, 'frame_time': None}
   exec(common_join(), scope)
   action = scope['action']
   assert isinstance(action, (_DynamicStructBuilder, _DynamicStructReader))

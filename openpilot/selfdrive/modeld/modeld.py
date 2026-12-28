@@ -44,7 +44,9 @@ from openpilot.common.realtime import config_realtime_process, set_core_affinity
 from openpilot.common.transformations.camera import DEVICE_CAMERAS
 from openpilot.system.camerad.cameras.nv12_info import get_nv12_info
 from openpilot.common.transformations.model import get_warp_matrix
+from openpilot.selfdrive.controls.lib.added_toggles import AddedToggles
 from openpilot.selfdrive.controls.lib.desire_helper import DesireHelper
+from openpilot.selfdrive.modeld.lane_policy import active_policy
 from openpilot.starpilot.lateral.adjacent_lane_evidence import LaneEvidence
 from openpilot.starpilot.lateral.lane_change_preferences import LiveLaneChangePolicy
 from openpilot.starpilot.lateral.auto_lane_change import (
@@ -87,12 +89,19 @@ from openpilot.selfdrive.modeld.helpers import MODELS_DIR, chestnut_present, mod
 SEND_RAW_PRED = os.getenv('SEND_RAW_PRED')
 
 LONG_SMOOTH_SECONDS = 0.3
+ROAD_EDGE_KEY = "RoadEdgeLaneAssist"
+FRESH_SIGNAL_KEY = "LaneChangeFreshSignal"
+MODEL_TOGGLE_KEYS = (ROAD_EDGE_KEY, FRESH_SIGNAL_KEY)
+lane_policy = active_policy()
 MIN_LAT_CONTROL_SPEED = 0.3
 BIG_MODEL_TIMEOUT = 120
 
 
 def get_action_from_model(model_output: dict[str, np.ndarray], prev_action: log.ModelDataV2.Action,
-                          lat_action_t: float, long_action_t: float, v_ego: float) -> log.ModelDataV2.Action:
+                          lat_action_t: float, long_action_t: float, v_ego: float,
+                          blinkers_active: bool = False, lane_policy_enabled: bool = False,
+                          lateral_active: bool = False, steering_pressed: bool = False,
+                          frame_time: float | None = None) -> log.ModelDataV2.Action:
   if 'action' not in model_output:
     plan = model_output['plan'][0]
     desired_accel = get_accel_from_plan(plan[:,Plan.VELOCITY][:,0],
@@ -107,6 +116,10 @@ def get_action_from_model(model_output: dict[str, np.ndarray], prev_action: log.
   else:
     desired_accel = model_output['action'][0,1]
     desired_curvature = model_output['action'][0,0] / (max(2.5, v_ego))**2
+  # Road-edge assist corrects curvature before smoothing. Off resets the policy and leaves curvature unchanged.
+  desired_curvature = lane_policy.update(model_output, desired_curvature, v_ego,
+                                         blinkers_active, lane_policy_enabled, lateral_active,
+                                         steering_pressed, frame_time)
   stop = should_stop(v_ego, desired_accel)
   desired_accel = smooth_value(desired_accel, prev_action.desiredAcceleration, LONG_SMOOTH_SECONDS)
   if v_ego > MIN_LAT_CONTROL_SPEED:
@@ -618,6 +631,7 @@ def main(demo=False):
   initial_mono_ns, initial_boot_ns, initial_skew_ns = paired_clocks_ns()
   lane_clock_guard = ClockEpochGuard(initial_mono_ns, initial_boot_ns, initial_skew_ns)
   DH = DesireHelper(runtime_lane_policy)
+  model_toggles = AddedToggles(MODEL_TOGGLE_KEYS, params)
   signal_stop = StopAhead() if experimental_nav else None
   stop_ahead = False
   signal_side = SideTurn() if experimental_nav else None
@@ -677,6 +691,13 @@ def main(demo=False):
     is_rhd = sm["driverMonitoringState"].isRHD
     frame_id = sm["narrowRoadCameraState"].frameId
     v_ego = max(sm["carState"].vEgo, 0.)
+    added_model = model_toggles.update(True)
+    blinkers_active = bool(sm["carState"].leftBlinker or sm["carState"].rightBlinker)
+    lateral_active = bool(sm["carControl"].latActive)
+    steering_pressed = bool(sm["carState"].steeringPressed)
+    frame_time = meta_main.timestamp_eof / 1e9
+    lane_policy_enabled = bool(added_model[ROAD_EDGE_KEY])
+    fresh_signal = bool(added_model[FRESH_SIGNAL_KEY])
     subaru_tau = subaru_smooth_seconds(v_ego, subaru_smoothing)
     volkswagen_tau = volkswagen_smoothing(CP, receipt_owner.load)
     steering_smoothing = subaru_tau + volkswagen_tau + kona_tau + bolt_tau + preap_tau
@@ -753,7 +774,9 @@ def main(demo=False):
         catalog_sample = catalog_timing.snapshot()
       else:
         model_output = model.run(bufs, transforms, inputs, after_enqueue)
-      laboratory_action = (model.get_action_from_model(model_output, prev_action, lat_action_t, long_action_t, v_ego)
+      laboratory_action = (model.get_action_from_model(model_output, prev_action, lat_action_t, long_action_t, v_ego,
+                                                      blinkers_active, lane_policy_enabled, lateral_active,
+                                                      steering_pressed, frame_time)
                            if isinstance(model, LaboratoryPair) else None)
     except Exception:
       if not model.chestnut:
@@ -795,7 +818,9 @@ def main(demo=False):
         assert laboratory_action is not None
         action = laboratory_action
       else:
-        action = model.get_action_from_model(model_output, prev_action, lat_action_t, long_action_t, v_ego)
+        action = model.get_action_from_model(model_output, prev_action, lat_action_t, long_action_t, v_ego,
+                                             blinkers_active, lane_policy_enabled, lateral_active, steering_pressed,
+                                             frame_time)
       filter_action(action, prev_action, v_ego, steering_smoothing)
       previous_curvature = prev_action.desiredCurvature
       prev_action = action
@@ -867,9 +892,9 @@ def main(demo=False):
         valid=bool(modelv2_send.valid), enabled=bool(turn_supported and navigation_turn.steering_capable and
                                                   navigation_turn.automatic_turn_enabled),
         clock_skew_ns=clock_skew_ns, lane_change_state=DH.lane_change_state)
-      engaged = bool(sm['carControl'].latActive)
+      engaged = lateral_active
       following_route = navigation_turn.route_desire != log.Desire.none
-      DH.update(car_state, lane_change_available and sm['carControl'].latActive, lane_change_prob,
+      DH.update(car_state, lane_change_available and lateral_active, lane_change_prob,
                 nav_request=request, now_ns=mono_now_ns,
                 auto_evidence=evidence == LaneEvidence.AVAILABLE, width_dip=evidence == LaneEvidence.WIDTH_DIP,
                 engaged=auto_trigger_engaged(sm, runtime_lane_policy,
@@ -877,7 +902,8 @@ def main(demo=False):
                 navigation_turn=signal_turn or following_route or (turn_ahead and navigation_turn.automatic_turn_enabled),
                 route_turn=not following_route and matching_turn_signal(sm, mono_now_ns, supported=navigation_turn.automatic_turn_enabled),
                 turn_signal=experimental_nav and route_turn_signal(sm, mono_now_ns, oncoming=oncoming,
-                                              model_guided=nav_inputs is not None and nav_inputs.map_given))
+                                              model_guided=nav_inputs is not None and nav_inputs.map_given),
+                fresh_signal=fresh_signal)
       modelv2_send.modelV2.meta.laneChangeState = DH.lane_change_state
       modelv2_send.modelV2.meta.laneChangeDirection = DH.lane_change_direction
 
