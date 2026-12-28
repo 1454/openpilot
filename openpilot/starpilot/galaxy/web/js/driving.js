@@ -10,9 +10,13 @@ export const DRIVING_PAGES = Object.freeze({
   traffic: "traffic",
   lane: "lane",
   lane_change: "lane_change",
+  added: "added",
 })
 
 export const DRIVING_GROUPS = Object.freeze([
+  { title: "Added Controls", items: [
+    { page: "added", title: "Added Controls", detail: "Driver monitoring, lead stages, E2E slowing, lane assists, Sierra lateral, GM1500 tune, and gas torque" },
+  ] },
   { title: "Steering & buttons", items: [
     { page: "aol", icon: "bi-arrow-left-right", title: "Always On Lateral", detail: "Steering assistance independent of cruise control" },
     { page: "lane", icon: "bi-signpost-split", title: "Lane centering", detail: "Steering behavior" },

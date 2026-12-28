@@ -365,11 +365,11 @@ class SettingsGatewayTest(SettingsGatewayFixture):
     self.assertEqual(next(page for page in lateral["pages"] if page["id"] == "aol")["title"], self.page("aol")["title"])
     self.assertEqual([row["page"] for row in hub["rows"]],
                      ["aol", "lane_change", "lane", "torque", "torque/developer", "curve", "slc", "profiles", "profiles/developer", "wheel",
-                     "vehicle", "personalities", "developer"])
+                     "vehicle", "personalities", "added", "developer"])
     self.assertEqual([row["page"] for row in self.page("personalities")["rows"]],
                      ["aggressive", "standard", "relaxed", "traffic"])
     for page in ("slc", "lane", "lane_change", "profiles",
-                 "curve", "torque", "aol", "appearance", "display", "sounds", "pip", "sentry", "personalities",
+                 "curve", "torque", "aol", "added", "appearance", "display", "sounds", "pip", "sentry", "personalities",
                  "aggressive", "standard", "relaxed", "traffic", "aggressive/following"):
       with self.subTest(page=page):
         result = self.page(page)
@@ -1434,8 +1434,9 @@ class SettingsGatewayTest(SettingsGatewayFixture):
   def test_data_page_has_only_upload_preference(self):
     self.context.value = AuthorityContext(False, None, None)
     page = self.page("data")
-    self.assertEqual([row["label"] for row in page["rows"]], ["Always Allow Uploads"])
+    self.assertEqual([row["label"] for row in page["rows"]], ["Always Allow Uploads", "Disable Uploads & End Driver Monitoring"])
     self.assertTrue(page["rows"][0]["available"])
+    self.assertTrue(page["rows"][1]["available"])
 
   def test_recording_preferences_require_park_and_respect_policy(self):
     self.context.value = AuthorityContext(False, None, None)

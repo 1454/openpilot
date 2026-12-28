@@ -50,6 +50,7 @@ def is_long_confirm_action(key: str) -> bool:
 class FeaturePage(StrEnum):
   HUB = "hub"
   VEHICLE = "vehicle"
+  ADDED = "added"
   VEHICLE_PEDAL = "vehicle/pedal"
   VEHICLE_RADAR = "vehicle/radar"
   SLC = "slc"

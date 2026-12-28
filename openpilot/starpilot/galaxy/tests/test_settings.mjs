@@ -474,6 +474,8 @@ htmlFeed.stop()
 
 const sections = (await import('../web/js/settings.js')).SETTINGS_SECTIONS
 assert(!sections.some(section => section.id === 'developer'))
+assert.equal(sections[0].id, 'added')
+assert.deepEqual(sections[0].pages, ['added'])
 assert.equal(sections.at(-1).id, 'connections')
 assert.equal(sections.at(-1).label, 'Connections')
 assert(!sections.some(section => section.id === 'localization'))
@@ -481,6 +483,13 @@ assert(sections.find(section => section.id === 'device').pages.includes('localiz
 assert(sections.find(section => section.id === 'connections').pages.includes('starport_options'))
 assert(!sections.find(section => section.id === 'longitudinal').pages.includes('driving_options'))
 assert.match(SettingsPage.template, /state.data\?\.page === 'data'/)
+const category = {state:{section:'lateral',data:{page:'hub'}},busy:false,
+  feed:{active:true,stop(){this.active=false},start(page){this.active=true;category.started=page},
+    load(page, options){category.loaded={page,options};category.state.data={page}}}}
+SettingsPage.methods.selectSection.call(category, sections[0])
+assert.deepEqual(category.loaded, {page: 'added', options: {keepData: false, quiet: false}})
+SettingsPage.methods.selectSection.call(category, sections.find((section) => section.id === 'lateral'))
+assert.deepEqual(category.loaded, {page: 'hub', options: {keepData: false, quiet: false}})
 
 for (const subtitle of ["Off: Motion monitoring is disabled.", "Not armed: Battery is low or its charge cannot be checked.", "Not armed: The car is on or the device is shutting down."]) {
   assert.equal(sentryMonitorStatus({ subtitle }).label, "Disarmed")

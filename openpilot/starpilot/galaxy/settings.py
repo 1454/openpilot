@@ -48,7 +48,7 @@ from openpilot.starpilot.ui.vasm_owner import ANNOTATION as VASM_ANNOTATION, RES
 
 
 PAGES = frozenset(("hub", "developer", "localization", "starport_options", "vehicle", "vehicle/pedal", "vehicle/radar",
-                   "slc", "lane", "lane_change", "profiles", "profiles/developer", "personalities",
+                   "added", "slc", "lane", "lane_change", "profiles", "profiles/developer", "personalities",
                    "traffic", "aggressive", "standard", "relaxed",
                    "curve", "torque", "torque/developer", "tuning", "torque/bluepilot", "aol", "wheel", "appearance", "display",
                    "data", "recording", "power", "sounds", "pip", "sentry", "vasm",
@@ -64,6 +64,7 @@ CHILD_PAGES_TTL = 5.0
 
 # Android Auto lists binary controls only.
 CAR_CONTROL_SECTIONS = (
+  ("added", "Added Controls", ("added",)),
   ("lateral", "Lateral (Steering)", ("aol", "lane_change", "lane", "torque", "torque/developer")),
   ("longitudinal", "Longitudinal (Speed & Following)",
    ("profiles", "curve", "slc", "aggressive", "standard", "relaxed", "traffic")),
