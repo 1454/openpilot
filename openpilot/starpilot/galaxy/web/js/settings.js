@@ -35,7 +35,7 @@ const post = (fetcher, path, body, signal) => fetcher(path, {
 export const SETTINGS_SECTIONS = Object.freeze([
   { id: "added", label: "Added Controls", icon: "bi-sliders", pages: ["added"] },
   { id: "lateral", label: "Lateral (Steering)", icon: "bi-arrows-move", pages: ["aol", "lane_change", "lane", "torque", "torque/developer"] },
-  { id: "longitudinal", label: "Longitudinal (Speed & Following)", icon: "bi-speedometer2", pages: ["profiles", "curve", "slc", "personalities", "aggressive", "standard", "relaxed", "traffic", "profiles/developer"] },
+  { id: "longitudinal", label: "Longitudinal (Speed & Following)", icon: "bi-speedometer2", pages: ["profiles", "conditional", "curve", "slc", "personalities", "aggressive", "standard", "relaxed", "traffic", "profiles/developer"] },
   { id: "wheel", label: "Wheel Controls", icon: "bi-controller", pages: ["wheel"] },
   { id: "visual", label: "Visual (Display & UI)", icon: "bi-eye", pages: ["display", "appearance", "ui_layout", "favorites"] },
   { id: "cameras", label: "Camera Settings", icon: "bi-camera-video", pages: ["pip", "sentry", "vasm"] },
@@ -131,7 +131,7 @@ const controlIcon = (page, fallback) => ({ aol: "bi-car-front", lane_change: "bi
 // Names for the pages the device lists itself, so shortcuts can offer them before it answers.
 export const DEVICE_PAGES = Object.freeze({
   aol: "Always On Lateral", lane_change: "Lane Changes", lane: "Lane Centering", torque: "Steering & Torque",
-  profiles: "Long Planner", curve: "Curve Speed Controller", slc: "Speed Limit Controller", wheel: "Wheel Controls",
+  profiles: "Long Planner", conditional: "Driving Modes", curve: "Curve Speed Controller", slc: "Speed Limit Controller", wheel: "Wheel Controls",
 })
 // Everything a category page lists, as shortcut destinations.
 export function categoryDestinations(category, tools) {
@@ -430,6 +430,7 @@ export class SettingsFeed {
       this.cache?.clear()
       refreshRestartNeeds()
       if (page === "localization") globalThis.dispatchEvent?.(new Event("galaxy-language-changed"))
+      if (page === "conditional") globalThis.dispatchEvent?.(new Event("galaxy-driving-mode-changed"))
       for (const feed of activeSettings) {
         if (feed !== this && !feed.pending && !feed.saving) feed.load(feed.page, { keepData: true, quiet: true })
       }
@@ -903,6 +904,7 @@ export const SettingsPage = {
       <p class="gx-page-description" v-else-if="(state.data?.page || initialPage) === 'display'">Brightness, screen sleep, and interaction timing.</p>
       <p class="gx-page-description" v-else-if="(state.data?.page || initialPage) === 'lane_change'">Configure lane-change assistance, signal timing, steering pace and following gap. Changes apply during this drive. Pace and trigger changes wait until the current signal and maneuver end. Turning lane changes off cancels one in progress.</p>
       <p class="gx-page-description" v-else-if="(state.data?.page || initialPage) === 'starport_options'">Changes apply from the next StarPort connection.</p>
+      <p class="gx-page-description" v-else-if="state.data?.page === 'conditional' || state.data?.page.startsWith('conditional/')">Choose when to switch between Chill and End to End. Applies on supported vehicles when StarPilot controls acceleration and braking.</p>
       <p class="gx-page-description" v-else-if="state.data?.page === 'profiles'">Adjust acceleration, braking and following for each driving personality.</p>
       <p class="gx-page-description" v-else-if="state.data?.page === 'traffic'">Tune low-speed following and jerk, blending toward Aggressive at higher speeds.</p>
       <p class="gx-page-description" v-else-if="state.data?.page === 'aol'">Keep steering assistance active independently of cruise control.</p>

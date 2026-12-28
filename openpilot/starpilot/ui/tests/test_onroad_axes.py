@@ -707,20 +707,6 @@ class TestOnroadAxes(unittest.TestCase):
     self.assertEqual(sidebar._cue_name(replace(state, conditional_configured=ModeChoice.CEM)), 'chill')
     self.assertEqual(sidebar._cue_name(replace(state, e2e_selected=False)), 'chill')
 
-  def test_retired_mode_settings_cannot_override_the_resting_e2e_moon(self):
-    sidebar = MiciSidebarWidgets(Mock())
-    for choice, baseline, expected in ((ModeChoice.STOCK, True, 'gibbous'),
-                                       (ModeChoice.STOCK, False, 'gibbous'),
-                                       (ModeChoice.CEM, True, 'gibbous')):
-      self.ui.params.put('ConditionalModeConfig', json.loads(encode_preferences(SavedPreferences(mode=choice))), block=True)
-      self.ui.params.put_bool('ExperimentalMode', baseline, block=True)
-      self.adapter._conditional_read_ns = None
-      for gear in ('drive', 'reverse'):
-        self.ui.sm['carState'].gearShifter = gear
-        for live in (False, True):
-          self.ui.sm['selfdriveState'].experimentalMode = live
-          self.assertEqual(sidebar._cue_name(self.state(False, False)), expected, (choice, baseline, gear, live))
-
   def test_end_to_end_sidebar_uses_the_active_slowdown_reason(self):
     self.ui.params.put('ConditionalModeConfig', json.loads(encode_preferences(SavedPreferences(mode=ModeChoice.STOCK))), block=True)
     self.ui.sm['selfdriveState'].experimentalMode = True
@@ -851,10 +837,10 @@ class TestOnroadAxes(unittest.TestCase):
 
     base = self.state(True, True)
     for changes, expected in [
-      ({}, 'Cruising'),
-      ({'experimental_enabled': True}, 'Cruising'),
+      ({}, 'ACC - Chill'),
+      ({'experimental_enabled': True}, 'ACC - End to End'),
       ({'longitudinal_active': False}, 'Always On Lateral'),
-      ({'lateral_active': False}, 'Speed Control Only'),
+      ({'lateral_active': False}, 'ACC - Chill'),
       ({'switchback_mode': True, 'traffic_mode': True}, 'Switchback Mode'),
       ({'traffic_mode': True, 'experimental_enabled': True}, 'Traffic Mode'),
       ({'longitudinal_overridden': True}, 'ACC - Override'),
@@ -868,7 +854,7 @@ class TestOnroadAxes(unittest.TestCase):
     stop = ConditionalDisplay(ModeChoice.CEM, True, 'cem_stop', 8, 'test', 1)
     chill = replace(stop, effective_experimental=False, reason='manual_chill')
     self.assertEqual(driving_mode_description(replace(base, conditional_effective=stop)), 'Slowing Down')
-    self.assertEqual(driving_mode_description(replace(base, experimental_enabled=True, conditional_effective=chill)), 'Cruising')
+    self.assertEqual(driving_mode_description(replace(base, experimental_enabled=True, conditional_effective=chill)), 'ACC - Chill')
     self.assertEqual(driving_mode_description(replace(base, traffic_mode=True, conditional_effective=stop)), 'Slowing Down')
 
   def test_mode_widget_is_optional_and_yields_to_alerts(self):

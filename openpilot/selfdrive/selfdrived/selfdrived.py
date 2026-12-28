@@ -73,11 +73,14 @@ from openpilot.starpilot.aol.source_availability import (
 from openpilot.starpilot.aol.runtime import (AXIS_MAX_AGE_NS, INTENT_MAX_AGE_NS, SAFETY_MAX_AGE_NS, AxisDecision, current_intent, current_native, decide_axes,
                                             ordinary_lateral_requested, decide_ordinary_axis, known_reverse_pause)
 from openpilot.starpilot.aol.vehicle import policy_for as axis_policy_for, ordinary_axis_request_allowed
+from openpilot.starpilot.conditional_mode.consumer import ConsumerResult, ModeConsumer
+from openpilot.starpilot.conditional_mode.effective_status import publish_ack
+from openpilot.starpilot.conditional_mode.policy import ModeChoice
 from openpilot.starpilot.feature_capabilities import lateral_supported
 from openpilot.starpilot.controllers.mode_actions import SwitchbackStatusOwner, SwitchbackCooldown, ModeActionOwner
-from openpilot.starpilot.conditional_mode.runtime_settings import experimental_available
-from openpilot.starpilot.saved_source import read_saved
-from openpilot.starpilot.chill_mode import read_chill
+from openpilot.starpilot.conditional_mode.projection import paired_clocks_ns
+from openpilot.starpilot.conditional_mode.runtime_settings import (ConditionalSettingsOwner, experimental_requested, read_mode_sources)
+from openpilot.starpilot.conditional_mode.status import settings_fingerprint
 from openpilot.starpilot.feature_runtime import enabled as feature_enabled
 from openpilot.starpilot.car.volkswagen.aol import known_mqb_park_pause, mqb_esc_off_lateral_only, mqb_esc_state_current
 from openpilot.starpilot.nostalgia import LONGITUDINAL_ONLY_EVENTS, aol_no_entry, paddle_cancel, physical_cancel, saved_enabled as nostalgia_saved_enabled
@@ -244,6 +247,10 @@ class SelfdriveD:
                                  if self.aol_replay else None)
     self.lane_status_session = ""
     self.lane_status_sequence = -1
+    self.conditional_replay = feature_enabled(self.params, self.CP, 'conditional', os.environ)
+    self.conditional_settings = ConditionalSettingsOwner(self.params) if self.conditional_replay else None
+    self.conditional_consumer = ModeConsumer() if self.conditional_replay else None
+    self.conditional_status = 'disabled'
     self.controller_action_sock = messaging.sub_sock('slcAction', conflate=False)
     self.controller_action_owner = ModeActionOwner()
     self.switchback_capable = lateral_supported(self.CP)
@@ -254,6 +261,9 @@ class SelfdriveD:
     self.switchback_cooldown_ns = 300_000_000_000
     self._refresh_switchback_cooldown(time.monotonic_ns())
     self.conditional_car_state_valid = False
+    self.conditional_ack_session = uuid.uuid4().hex
+    self.conditional_ack_sequence = 0
+    self.conditional_result = ConsumerResult(False, False, 'disabled')
 
     self.car_events = CarEvents(self.CP)
     from openpilot.starpilot.car.tesla.stock_events import StockCruiseConsumer
@@ -280,7 +290,8 @@ class SelfdriveD:
 
     # Setup sockets
     self.pm = messaging.PubMaster(['selfdriveState', 'onroadEvents'] +
-                                  (['aolAxisState'] if self.axis_transport_required else []))
+                                  (['aolAxisState'] if self.axis_transport_required else []) +
+                                  (['starpilotSelfdriveState'] if self.conditional_replay else []))
 
     self.gps_location_service = get_gps_location_service(self.params)
     self.gps_packets = [self.gps_location_service, 'starpilotCarState']
@@ -296,7 +307,7 @@ class SelfdriveD:
       ignore += ['aolIntentWire']
     if self.axis_transport_required:
       ignore += ['aolSafetyWire']
-    if self.switchback_capable or volvo_v40_long:
+    if self.conditional_replay or self.switchback_capable or volvo_v40_long:
       # This optional proposal never controls the native process-health gate.
       ignore += ['slcState']
     if SIMULATION:
@@ -315,7 +326,7 @@ class SelfdriveD:
                                    'lateralManeuverPlan', 'laneChangeAssistWire', 'starpilotLongitudinalPlan'] +
                                   (['aolIntentWire'] if self.aol_replay else []) +
                                    (['aolSafetyWire'] if self.axis_transport_required else []) +
-                                   (['slcState'] if self.switchback_capable or volvo_v40_long else []) + \
+                                   (['slcState'] if self.conditional_replay or self.switchback_capable or volvo_v40_long else []) + \
                                    self.camera_packets + self.sensor_packets + self.gps_packets + radar_notifications,
                                   ignore_alive=ignore, ignore_avg_freq=ignore,
                                   ignore_valid=ignore, frequency=int(1/DT_CTRL))
@@ -339,6 +350,7 @@ class SelfdriveD:
     car_recognized = self.CP.brand != 'mock'
 
     # A stock-ACC startup can be temporary. Preserve saved driving choices;
+    # experimental_requested still gates their use on current longitudinal capability.
 
     self.CS_prev = car.CarState.new_message()
     self.AM = AlertManager()
@@ -379,7 +391,6 @@ class SelfdriveD:
     self.not_running_prev = None
     self.experimental_mode = False
     self.requested_experimental_mode = False
-    self.chill_mode = read_chill(self.params)
     self.personality = self._personality_param = self.params.get("LongitudinalPersonality", return_default=True)
     self.toyota_dashboard_gap = dashboard_gap_enabled(self.CP, self.params)
     from openpilot.starpilot.car.tesla.follow_dial import capable as tesla_dial_capable
@@ -2280,12 +2291,84 @@ class SelfdriveD:
         not self.aol_axis_publication_deferred and self.aol_axis_decision.mode == 'lateralOnly'):
       ss.state = log.SelfdriveState.OpenpilotState.overriding
     self.pm.send('selfdriveState', ss_msg)
+    if self.conditional_replay:
+      self.conditional_ack_sequence += 1
+      result = self.conditional_result
+      proposal = self.conditional_consumer.last if result.accepted and self.conditional_consumer is not None else None
+      ack = publish_ack(session=self.conditional_ack_session, sequence=self.conditional_ack_sequence,
+                        observed_ns=time.monotonic_ns(), selfdrive_state_ns=int(ss_msg.logMonoTime),
+                        drive_id=int(self.sm['deviceState'].startedMonoTime), effective_experimental=bool(ss.experimentalMode),
+                        result=result, accepted_proposal=proposal)
+      historic = ack.starpilotSelfdriveState
+      historic.alertText1 = ss.alertText1
+      historic.alertText2 = ss.alertText2
+      historic.alertStatus = str(ss.alertStatus)
+      historic.alertSize = str(ss.alertSize)
+      historic.alertType = ss.alertType
+      sound = str(ss.alertSound)
+      historic.alertSound = sound if sound in ('none', 'engage', 'disengage', 'refuse', 'warningSoft',
+                                                'warningImmediate', 'prompt', 'promptRepeat', 'promptDistracted') else 'none'
+      historic.vEgo = CS.vEgo
+      self.pm.send('starpilotSelfdriveState', ack)
+
+
     if not axis_published:
       if ce_send is not None:
         self.aol_fault_event_ns = int(ce_send.logMonoTime)
         self.pm.send('onroadEvents', ce_send)
       self.aol_published_fault_reason = reason
       self.events_prev = self.events.names.copy()
+
+  def update_conditional_mode(self, CS):
+    # Conditional document and baseline come from one accepted owner snapshot;
+    # only this thread publishes their effective choice.
+    self.experimental_mode = self.requested_experimental_mode if not self.conditional_replay else False
+    self.conditional_result = ConsumerResult(self.experimental_mode, False, 'unavailable')
+    if not self.conditional_replay:
+      return
+    assert self.conditional_settings is not None and self.conditional_consumer is not None
+    snapshot = self.conditional_settings.current
+    clocks = paired_clocks_ns() if not REPLAY else None
+    if clocks is None:
+      self.conditional_consumer.invalidate(time.monotonic_ns())
+      self.conditional_status = 'clock_unavailable'
+      return
+    now_ns, boot_ns, skew_ns = clocks
+    drive_id = int(self.sm['deviceState'].startedMonoTime)
+    verdict = self.conditional_settings.verdict(snapshot, now_mono_ns=now_ns, drive_id=drive_id)
+    configured = (verdict.status == 'ready' and verdict.selection is not None and
+                  snapshot is not None and verdict.revision == snapshot.revision)
+    baseline = bool(configured and experimental_requested(snapshot.experimental_raw, snapshot.experimental_readable,
+                                                         snapshot.safe_mode_raw, True, self.CP))
+    self.requested_experimental_mode = baseline
+    self.experimental_mode = baseline
+    required = ('deviceState', 'modelV2', 'carControl')
+    def service_fresh(service):
+      return bool(self.sm.seen[service] and self.sm.valid[service] and self.sm.alive[service] and
+                  0 < self.sm.logMonoTime[service] <= now_ns and
+                  now_ns - self.sm.logMonoTime[service] <= (2_000_000_000 if service == 'deviceState' else 150_000_000))
+    fresh = all(service_fresh(service) for service in required)
+    axis_active = self.aol_axis_decision.longitudinal_active if self.aol_replay else self.enabled
+    authority = bool(configured and fresh and self.initialized and axis_active and
+                     not getattr(self, 'aol_axis_publication_deferred', False) and
+                     self.CP.openpilotLongitudinalControl and not self.CP.passive and
+                     self.conditional_car_state_valid and CS.canValid and not CS.canTimeout and self.sm['deviceState'].started and
+                     self.sm['carControl'].longActive and self.sm.seen['slcState'] and self.sm.alive['slcState'])
+    message_ns = int(self.sm.logMonoTime['slcState'])
+    receipt_ns = int(self.sm.recv_time['slcState'] * 1e9)
+    model_ns = int(self.sm.logMonoTime['modelV2'])
+    car_state_ns = self.aol_car_state_log_ns
+    result = self.conditional_consumer.sample(
+      self.sm['slcState'], now_ns=now_ns, now_boot_ns=boot_ns, sample_skew_ns=skew_ns,
+      message_ns=message_ns, receipt_ns=receipt_ns,
+      drive_id=drive_id, model_ns=model_ns, car_state_ns=car_state_ns,
+      authority=authority, stock_experimental=baseline,
+      choice=verdict.selection.choice if configured else ModeChoice.STOCK,
+      settings_fingerprint=settings_fingerprint(snapshot) if configured else None)
+    self.experimental_mode = result.experimental
+    self.conditional_status = result.status
+    self.conditional_result = result
+
 
   def _decide_aol_axes(self, CS, intent, native, *, now_ns=0, ordinary_lag=False):
     from openpilot.starpilot.car.gm.aol import (physical_cancel_lateral_allowed, stock_ascm_independent_lateral,
@@ -2639,7 +2722,7 @@ class SelfdriveD:
       if not previous_deferred and self.defer_expired_axis_publication(CS, initial_state, now_ns=now_ns):
         self.aol_axis_publication_deferred = True
         self.update_alerts(CS)
-        self.experimental_mode = self.requested_experimental_mode
+        self.update_conditional_mode(CS)
         self.publish_selfdriveState(CS, axis_published=True)
         self.CS_prev = CS
         del self.aol_step_input_proof
@@ -2937,7 +3020,7 @@ class SelfdriveD:
       if not self.aol_axis_publication_deferred:
         self.publish_axis_proof(CS, source_context=(initial_state, not previous_deferred))
     self.update_alerts(CS)
-    self.experimental_mode = self.requested_experimental_mode
+    self.update_conditional_mode(CS)
 
     self.publish_selfdriveState(CS, axis_published=axis_published)
 
@@ -2946,14 +3029,12 @@ class SelfdriveD:
     del self.aol_step_input_proof
 
   def refresh_saved_driving_mode(self, now_ns: int):
-    # Safe Mode keeps the existing conservative longitudinal fallback.
-    safe, readable = read_saved(self.params, 'SafeMode', 8)
-    # Chill keeps every other setting active, unlike Safe Mode. A change saved while
-    # cruise is engaged waits for the next disengagement, so the mode never flips mid-drive.
-    if not self.enabled:
-      self.chill_mode = read_chill(self.params, self.chill_mode)
-    self.requested_experimental_mode = (readable and safe in (None, b'0') and not self.chill_mode and
-                                        experimental_available(self.CP))
+    if self.conditional_replay:
+      assert self.conditional_settings is not None
+      self.conditional_settings.refresh(now_ns, force=True, wait=True)
+    else:
+      _, (baseline, readable), (safe, safe_readable) = read_mode_sources(self.params, wait=True)
+      self.requested_experimental_mode = experimental_requested(baseline, readable, safe, safe_readable, self.CP)
 
   def _refresh_chestnut_status(self) -> None:
     self.chestnut_loading = self.params.get_bool("ChestnutLoading")

@@ -7,7 +7,7 @@ import math
 from openpilot.selfdrive.controls.lib.gas_command import stock_drag_and_area
 from openpilot.starpilot.saved_document import commit_exact
 from openpilot.starpilot.saved_source import read_saved
-from openpilot.starpilot.ui.feature_settings_state import FeatureRow, FeatureSettingsRequest
+from openpilot.starpilot.ui.feature_settings_state import FeaturePage, FeatureRow, FeatureSettingsRequest
 
 LB_TO_KG = 0.453592
 KG_TO_LB = 1.0 / LB_TO_KG
@@ -19,7 +19,6 @@ SIERRA_CENTER_TO_FRONT_RATIO = 0.75
 STOCK_AIR_DENSITY = 1.225
 
 TOGGLE_KEYS = (
-  "ChillMode",
   "EndDriverMonitoring",
   "LeadDistanceVelocity",
   "BatmobileLeadTracker",
@@ -242,15 +241,9 @@ class AddedControlsFeature:
     allowed = bool(configurable and self.owner.authority("preferences"))
     no_uploads_raw, _ = read_saved(self.owner.params, "NoUploads", 16)
     rows: list[FeatureRow] = [
+      FeatureRow("", "Driving Modes", "Automatic switches between Chill and End to End. Chill and End to End stay in one mode.",
+                 page=FeaturePage.CONDITIONAL, available=True),
       FeatureRow("heading:added_toggles", "Toggles", ""),
-      self._bool_row(
-        "ChillMode",
-        "Chill Mode",
-        True,
-        allowed,
-        ("On drives in Chill, following lead vehicles and the set speed. Off drives in End to End all the time. "
-         "A change made while cruise is engaged starts after you disengage."),
-      ),
       self._bool_row(
         "EndDriverMonitoring",
         "End Driver Monitoring",
@@ -293,14 +286,14 @@ class AddedControlsFeature:
         "E2E Slowing Assist",
         False,
         allowed,
-        "Let model braking slow the car for a slow lead in Chill Mode. End to End already does this.",
+        "Let model braking slow the car for a slow lead without turning on experimental mode.",
       ),
       self._bool_row(
         "E2ESlowingAcceptedSpeed",
         "E2E Accepted Lead Speed",
         False,
         allowed,
-        "Also start that assist when the accepted lead speed is under 55 km/h, not only the model speed. Requires E2E Slowing Assist and Chill Mode.",
+        "Also start that assist when the accepted lead speed is under 55 km/h, not only the model speed. Requires E2E slowing assist.",
       ),
       self._bool_row(
         "LaneChangeFreshSignal",
