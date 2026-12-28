@@ -179,7 +179,7 @@ class TestOrdinaryCamera(unittest.TestCase):
         self.assertEqual(ci.CC.apply_torque_last, 0)
         self.assertTrue(any(message[0] == 0x180 for message in emitted))
 
-  def test_f1_analog_source_with_and_without_be_keeps_c9_brake_owner(self):
+  def test_f1_pedal_at_panda_threshold_or_c9_switch_is_brake(self):
     from opendbc.car.gm.values import GMFlags
     for identity in ORDINARY_CAMERA_CAR:
       for be in (False, True):
@@ -188,15 +188,16 @@ class TestOrdinaryCamera(unittest.TestCase):
           self.assertEqual(bool(cp.flags & GMFlags.NO_ACCELERATOR_POS_MSG), not be)
           ci = CarInterface(cp)
           packer = CANPacker(DBC[identity][Bus.pt])
+          # Panda revokes controls at pedal position 8 before the C9 switch moves.
           for tick in range(30):
             now = 1_000_000_000 + tick * 10_000_000
             _, messages = feed(ci, packer, now, counter=tick % 4)
             messages = [message for message in messages if message[0] not in (0xC9, 0xF1) and (be or message[0] != 0xBE)]
-            messages += [packer.make_can_msg('EBCMBrakePedalPosition', 0, {'BrakePedalPosition': 80}),
+            messages += [packer.make_can_msg('EBCMBrakePedalPosition', 0, {'BrakePedalPosition': 7 if tick < 29 else 8}),
                          packer.make_can_msg('ECMEngineStatus', 0, {'CruiseMainOn': 1, 'BrakePressed': 0})]
             out = ci.update([(now + 1, messages)])
+            self.assertEqual(out.brakePressed, tick == 29)
           self.assertTrue(out.canValid)
-          self.assertFalse(out.brakePressed)
           messages = [message for message in messages if message[0] not in (0xC9, 0xF1)]
           messages += [packer.make_can_msg('EBCMBrakePedalPosition', 0, {'BrakePedalPosition': 0}),
                        packer.make_can_msg('ECMEngineStatus', 0, {'CruiseMainOn': 1, 'BrakePressed': 1})]
