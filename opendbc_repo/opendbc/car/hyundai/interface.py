@@ -1,10 +1,11 @@
 from opendbc.car import ACCEL_MAX_TAKEOFF
+from opendbc.car.hyundai import escc
 from opendbc.car.hyundai.ioniq5pe_long_profile import required as pe_long_required, candidate as pe_long_candidate
 from opendbc.car.pedal import supported_pedal_detected
 from opendbc.car.hyundai.classic_scc_aol import CLASSIC_SCC_IDS
 from opendbc.car import Bus, get_safety_config, structs, uds
 from opendbc.car.hyundai.discovery import kona_electric_se_candidate, kona_ev_non_scc_candidate
-from opendbc.car.hyundai.fingerprints import FW_VERSIONS
+from opendbc.car.hyundai.fingerprints import FW_VERSIONS, SORENTO_MES_CAMERA_FW
 from opendbc.car.hyundai.ccnc_ev_stock import EV6_HDA2_STOCK_PARAM
 from opendbc.car.hyundai.hyundaicanfd import CanBus
 from opendbc.car.hyundai.non_scc_aol import NON_SCC_IDS
@@ -52,7 +53,7 @@ class CarInterface(CarInterfaceBase):
   @staticmethod
   def startup_required(cp):
     from opendbc.car.hyundai.adas_drv_interceptor import qualified as interceptor_qualified
-    if interceptor_qualified(cp):
+    if interceptor_qualified(cp) or escc.selected(cp):
       return False
     from opendbc.car.hyundai.g90_startup import required
     from opendbc.car.hyundai.ev6_startup import required as ev6_required
@@ -73,7 +74,7 @@ class CarInterface(CarInterfaceBase):
   @staticmethod
   def startup_owner(cp, callbacks, *, requested):
     from opendbc.car.hyundai.adas_drv_interceptor import qualified as interceptor_qualified
-    if interceptor_qualified(cp):
+    if interceptor_qualified(cp) or escc.selected(cp):
       return None
     from opendbc.car.hyundai.ioniq5pe_startup import PEPendingStartup, WindPendingStartup
     pe_cp = pe_long_candidate(cp, enabled=requested, is_release=False)
@@ -229,6 +230,15 @@ class CarInterface(CarInterfaceBase):
         if ret.flags & HyundaiFlags.CANFD_ANGLE_STEERING and candidate != CAR.KIA_EV6_2025 and 0xCB in fingerprint[CAN.CAM]:
           ret.flags |= HyundaiFlags.SEND_LFA.value
 
+      # The Middle East Sorento uses the ADAS ECU for steering and retains factory SCC.
+      if candidate == CAR.KIA_SORENTO_2024 and any(fw.ecu == Ecu.fwdCamera and fw.fwVersion == SORENTO_MES_CAMERA_FW for fw in car_fw):
+        ret.alphaLongitudinalAvailable = False
+        if (lka_steering and fingerprint[CAN.ECAN].get(0x1AA) == 16 and 0x1CF not in fingerprint[CAN.ECAN] and
+            not ret.flags & HyundaiFlags.HYBRID):
+          ret.flags |= HyundaiFlags.CANFD_ALT_BUTTONS.value
+        else:
+          ret.dashcamOnly = True
+
       # The Sportage 2026 identity is documented only without HDA II. A
       # hybrid fuel source belongs to its separate HEV identity.
       if candidate == CAR.KIA_SPORTAGE_2026 and (lka_steering or 0xFA in fingerprint[CAN.ECAN]):
@@ -340,7 +350,10 @@ class CarInterface(CarInterfaceBase):
     # Common longitudinal control setup
 
     radar_start = KONA_NON_SCC_FCA_RADAR_ADDR if candidate == CAR.HYUNDAI_KONA_NON_SCC else RADAR_START_ADDR
-    if DBC[ret.carFingerprint].get(Bus.radar) == HYUNDAI_G90_RADAR_DBC:
+    from opendbc.car.hyundai.radar_interface import camera_radar_track_family
+    if camera_radar_track_family(ret, fingerprint, car_fw):
+      ret.radarUnavailable = False
+    elif DBC[ret.carFingerprint].get(Bus.radar) == HYUNDAI_G90_RADAR_DBC:
       ret.radarUnavailable = not all(fingerprint[1].get(addr) == 8 for addr in range(0x500, 0x520))
     elif blended_track_radar(ret) or DBC[ret.carFingerprint].get(Bus.radar) == HYUNDAI_GV70_RADAR_DBC:
       ret.radarUnavailable = not all(fingerprint[0].get(addr) == 32 for addr in range(0x210, 0x220))
@@ -429,7 +442,9 @@ class CarInterface(CarInterfaceBase):
       ret.pcmCruise = True
       ret.stopAccel = -0.85
       from opendbc.car.hyundai.blended_longitudinal import mixed_startup_qualified
-      ret.alphaLongitudinalAvailable = mixed_startup_qualified(ret, is_release=is_release)
+      hdai_fca = ret.flags & HyundaiFlags.USE_FCA and not ret.flags & HyundaiFlags.CANFD_LKA_STEER_MSG
+      radar_fca = all(fingerprint[0].get(address) == 8 for address in (0x38D, 0x420, 0x421)) and fingerprint[2].get(0x340) == 8
+      ret.alphaLongitudinalAvailable = mixed_startup_qualified(ret, is_release=is_release) and (not hdai_fca or radar_fca)
 
     if candidate == CAR.KIA_OPTIMA_G4_FL:
       ret.steerActuatorDelay = 0.2
@@ -471,6 +486,14 @@ class CarInterface(CarInterfaceBase):
       ret.openpilotLongitudinalControl = False
       ret.pcmCruise = True
       ret.alphaLongitudinalAvailable = not is_release and topology_owned(ret)
+      if candidate == CAR.GENESIS_G70:
+        from opendbc.car.hyundai.legacy_long_aol import g70_radar_matches
+        ret.alphaLongitudinalAvailable &= (
+          g70_radar_matches(car_fw) and fingerprint[2].get(0x340) == 8 and fingerprint[0].get(0x4F1) == 4 and
+          all(fingerprint[0].get(addr) == 8 for addr in (0x38D, 0x420, 0x421, 0x50C)) and
+          not any(addr in fingerprint[0] for addr in (0x389, 0x483)) and
+          not any(addr in fingerprint[2] for addr in (0x38D, 0x420, 0x421))
+        )
 
     from opendbc.car.hyundai.gv60_startup import select_profile as gv60_select_profile
     gv60_select_profile(ret, is_release=is_release)
@@ -479,7 +502,7 @@ class CarInterface(CarInterfaceBase):
       ret.alphaLongitudinalAvailable = False
       ret.openpilotLongitudinalControl = False
       ret.pcmCruise = True
-      ret.radarUnavailable = True
+      ret.radarUnavailable = not camera_radar_track_family(ret, fingerprint, car_fw)
       ret.autoResumeSng = False
       ret.flags &= ~HyundaiFlags.SEND_LFA.value
       ret.minSteerSpeed = 0.0
@@ -524,6 +547,8 @@ class CarInterface(CarInterfaceBase):
       if self.CS.stock_lfa_status is not None:
         self.CS.stock_lfa_status.update(can_packets)
         self.CS.stock_cluster_status.update(can_packets)
+    if self.CP.carFingerprint == CAR.HYUNDAI_ELANTRA_HEV_2024:
+      self.CS.update_refresh_dashboard_limit(can_packets)
     ret = super().update(can_packets)
     self.CS.finalize_blended_cancel(ret)
     return ret
@@ -535,7 +560,7 @@ class CarInterface(CarInterfaceBase):
       communication_control = bytes([uds.SERVICE_TYPE.COMMUNICATION_CONTROL, 0x80 | uds.CONTROL_TYPE.DISABLE_RX_DISABLE_TX, uds.MESSAGE_TYPE.NORMAL])
 
     from opendbc.car.hyundai.adas_drv_interceptor import qualified as interceptor_qualified
-    if (CP.openpilotLongitudinalControl and CP.carFingerprint != CAR.KIA_RAY_EV and not interceptor_qualified(CP) and
+    if (CP.openpilotLongitudinalControl and CP.carFingerprint != CAR.KIA_RAY_EV and not interceptor_qualified(CP) and not escc.selected(CP) and
         not (CP.flags & (HyundaiFlags.CANFD_CAMERA_SCC | HyundaiFlags.CAMERA_SCC))):
       addr, bus = 0x7d0, CanBus(CP).ECAN if CP.flags & HyundaiFlags.CANFD else 0
       if CP.flags & HyundaiFlags.CANFD_LKA_STEER_MSG.value:

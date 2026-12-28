@@ -178,6 +178,8 @@ class GalaxyAccessFlow:
     self._url_next_check = now + 1.0
     if self._wifi_manager is None:
       self._wifi_manager = WifiManager()
+      self._wifi_manager.set_active(False)
+    self._wifi_manager.process_callbacks()
     self._url_cache = connection_url(self._wifi_manager.ipv4_address)
     return self._url_cache
 
@@ -284,7 +286,11 @@ class GalaxyConnectionView(Widget):
           self._remote_qr = make_texture(remote.url)
         except Exception:
           cloudlog.exception("Galaxy remote QR generation failed")
+    self._pair.disabled_reason = lambda: ("Turn off the car and wait for Offroad to manage pairing." if not self.flow.parked() else
+        "Wait for pairing to finish." if self.flow.busy else "Galaxy is already paired.")
     self._pair.set_enabled(lambda: self.flow.parked() and not self.flow.busy and not self._remote.paired)
+    self._unpair.disabled_reason = lambda: ("Turn off the car and wait for Offroad to manage pairing." if not self.flow.parked() else
+        "Wait for pairing to finish." if self.flow.busy else "Pair Galaxy before trying to unpair it.")
     self._unpair.set_enabled(lambda: self.flow.parked() and not self.flow.busy and self._remote.paired)
 
   def _render(self, rect: rl.Rectangle):
@@ -428,7 +434,11 @@ class GalaxyConnectionPage:
         self._remote_state.set_visible(bool(warning))
         self._pair.set_visible(not remote.paired)
         self._unpair.set_visible(remote.paired)
+        self._pair.disabled_reason = lambda: ("Turn off the car and wait for Offroad to manage pairing." if not flow.parked() else
+            "Wait for pairing to finish." if flow.busy else "Galaxy is already paired.")
         self._pair.set_enabled(lambda: flow.parked() and not flow.busy)
+        self._unpair.disabled_reason = lambda: ("Turn off the car and wait for Offroad to manage pairing." if not flow.parked() else
+            "Wait for pairing to finish." if flow.busy else "Pair Galaxy before trying to unpair it.")
         self._unpair.set_enabled(lambda: flow.parked() and not flow.busy)
 
       def _update_layout_rects(self):

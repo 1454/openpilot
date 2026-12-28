@@ -125,7 +125,8 @@ class HotspotBackend:
     results, self.connected, self.idle = [], set(), []
     for station in STATIONS:
       if station == STATIONS[0]:
-        result = radio_channel(self.command(['/usr/sbin/wpa_cli', '-i', station, 'status']).stdout)
+        status = self.command(['/usr/sbin/wpa_cli', '-i', station, 'status']).stdout
+        result = radio_channel(status)
       else:
         if not Path(f'/sys/class/net/{station}').exists():
           continue
@@ -133,8 +134,10 @@ class HotspotBackend:
         reply = self.command(['/usr/sbin/wpa_cli', '-i', station, 'status'], check=False)
         if reply.returncode != 0:
           continue
-        result = radio_channel(reply.stdout)
-      if result == STANDALONE_CHANNEL:
+        status = reply.stdout
+        result = radio_channel(status)
+      # A station joined on the standalone channel is connected, not idle.
+      if result == STANDALONE_CHANNEL and 'wpa_state=COMPLETED' not in status.splitlines():
         self.idle.append(station)
       elif isinstance(result, tuple):
         self.connected.add(result[1])
@@ -156,7 +159,9 @@ class HotspotBackend:
     reply = self.command([str(HOSTAPD_CLI), '-p', str(self.root / 'control'), '-i', INTERFACE, 'status'], check=False)
     lines = reply.stdout.splitlines() if reply.returncode == 0 else []
     channel = next((line.split('=', 1)[1] for line in lines if line.startswith('channel=')), '')
-    return {'ready': 'state=ENABLED' in lines, 'channel': int(channel) if channel.isdigit() else None}
+    result = {'ready': 'state=ENABLED' in lines, 'channel': int(channel) if channel.isdigit() else None}
+    clients = next((line.split('=', 1)[1] for line in lines if line.startswith('num_sta[0]=')), '')
+    return {**result, 'clients': int(clients)} if clients.isdigit() else result
 
   def _wireless(self, method):
     client = self.interfaces()
@@ -174,7 +179,10 @@ class HotspotBackend:
       pass
     self.udev_rule.parent.mkdir(parents=True, exist_ok=True)
     self.udev_rule.write_text(UDEV_TEXT)
-    self.command(['udevadm', 'control', '--reload'], check=False)
+    try:
+      self.command(['udevadm', 'control', '--reload'], check=False)
+    except (OSError, subprocess.SubprocessError):
+      pass
 
   def wait_supplicant_released(self):
     """wpa_supplicant releasing galaxy0 stops any AP on it, so hostapd starts only once it has let go."""
@@ -266,7 +274,10 @@ class HotspotController:
       self.applied = None
       return {'active': False, 'state': 'disabled', 'reason': ''}
     try:
-      channel = self.backend.channel()
+      try:
+        channel = self.backend.channel()
+      except (OSError, subprocess.SubprocessError):
+        channel = None
       running = self.applied is not None and self.backend.alive()
       status = self.backend.ap_status() if running else {'ready': False, 'channel': None}
       if running and isinstance(channel, tuple) and self.applied[0] == config:
@@ -275,7 +286,7 @@ class HotspotController:
         if current is not None and (current == channel[1] or current in self.backend.connected):
           channel = band_channel(current)
           self.applied = (self.applied[0], channel)
-      if channel == STANDALONE_CHANNEL:
+      if channel == STANDALONE_CHANNEL and channel[1] not in self.backend.connected:
         if self.clock() - self.station_seen < STANDALONE_SETTLE_S:
           channel = HOLD
       elif channel is not None:
@@ -316,7 +327,8 @@ class HotspotController:
         return {'active': False, 'state': 'starting', 'reason': 'Waiting for the Wi-Fi access point.', 'channel': channel[1]}
       self.attempted = None
       self.failures = 0
-      return {'active': True, 'state': 'active', 'reason': '', 'channel': channel[1]}
+      clients = {'clients': status['clients']} if 'clients' in status else {}
+      return {'active': True, 'state': 'active', 'reason': '', 'channel': channel[1], **clients}
     except (OSError, RuntimeError, ValueError, KeyError, subprocess.SubprocessError):
       if self.attempted is not None and dfs(self.attempted):
         self.refused.add(self.attempted[1])

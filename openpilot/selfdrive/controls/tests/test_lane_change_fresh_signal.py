@@ -35,8 +35,9 @@ def complete(lane, blink, fresh):
   lane.update(car(**blink, steeringPressed=True, steeringTorque=torque), True, 1.0, fresh_signal=fresh)
   assert lane.lane_change_state == STARTING
   # The start timer is compared after each model step, so it needs one step past the threshold.
-  for _ in range(int(LANE_CHANGE_START_TIME / DT_MDL) + 2):
-    lane.update(car(**blink), True, 0.0, fresh_signal=fresh)
+  # The model takes the maneuver first. An untaken request may be retried once on the same signal.
+  for step in range(int(LANE_CHANGE_START_TIME / DT_MDL) + 2):
+    lane.update(car(**blink), True, 0.0 if step else 1.0, fresh_signal=fresh)
     if lane.lane_change_state != STARTING:
       return
   raise AssertionError("lane change did not finish")

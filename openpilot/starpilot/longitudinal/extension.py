@@ -32,6 +32,7 @@ class LongitudinalContext:
   force_stop_braking: bool = False
   toyota_resume_fresh: bool = False
   toyota_brake_release: bool = False
+  avalon_creeping: bool = False
   bolt_cruise_settle: bool = False
 
 
@@ -110,7 +111,7 @@ class LongitudinalExtension:
     if self.stopping_policy is not None:
       state = self.stopping_policy.transition(state, previous_state, active, CS, a_target, should_stop,
                                               has_lead=context.has_lead)
-    if self.toyota_pedal_resume and active and CS.standstill and CS.cruiseState.standstill:
+    if self.toyota_pedal_resume and active and CS.cruiseState.standstill and (CS.standstill or context.avalon_creeping):
       # This PCM stays latched until it receives a positive request. Only a
       # current departure plan may release it through the existing pedal path.
       can_resume = (context.toyota_brake_release and not should_stop and not context.force_stop_braking and
@@ -173,7 +174,8 @@ class LongitudinalExtension:
                        CS.canValid and not CS.canTimeout and not CS.accFaulted and not CS.stockAeb and
                        CS.cruiseState.enabled and not CS.brakePressed and not CS.gasPressed and
                        not context.force_stop_braking and not self.toyota_output.hold_stopped_lead(CS.vEgo, context.leads))
-      shaped = self.toyota_output.target(a_target, CS.vEgo, should_stop, last_output, leads=context.leads, release_brake=release_brake)
+      shaped = self.toyota_output.target(a_target, CS.vEgo, should_stop, last_output, leads=context.leads, release_brake=release_brake,
+                                         faster_takeoff=context.faster_takeoffs)
       if shaped is not None:
         return shaped
     return self.vehicle_target(a_target, CS.vEgo, should_stop) if self.vehicle_target is not None else a_target

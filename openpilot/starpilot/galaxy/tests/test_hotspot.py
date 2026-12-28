@@ -1,3 +1,4 @@
+import subprocess
 import hashlib
 import json
 import os
@@ -8,7 +9,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from openpilot.starpilot.galaxy.hotspot import DEFAULT, HotspotSettings, atomic_json, hotspot_name, validate_config
+from openpilot.starpilot.galaxy.hotspot import DEFAULT, HotspotSettings, atomic_json, hotspot_name, unused, validate_config
 from openpilot.starpilot.galaxy import hotspot_worker
 from openpilot.starpilot.galaxy.hotspot_netlink import WirelessInterfaces, attribute, attributes
 from openpilot.starpilot.galaxy.hotspot_worker import (HOLD, STANDALONE_SETTLE_S, HotspotBackend, HotspotController, choose_channel,
@@ -113,6 +114,44 @@ def test_automatic_standalone_connected_and_back():
     now[0] += STANDALONE_SETTLE_S + 1
   assert backend.start.call_count == 3
   assert controller.tick({**CONFIG, 'enabled': False})['state'] == 'disabled'
+
+
+def test_radio_not_ready_does_not_back_off():
+  now = [100.]
+  backend = backend_mock()
+  controller = HotspotController(backend, clock=lambda: now[0])
+  backend.channel.side_effect = subprocess.CalledProcessError(255, 'wpa_cli')
+  for _ in range(10):
+    assert controller.tick(CONFIG)['state'] == 'waiting'
+    now[0] += 2
+  backend.channel.side_effect = None
+  backend.channel.return_value = radio_channel('wpa_state=DISCONNECTED')
+  assert controller.tick(CONFIG)['state'] == 'starting'
+
+
+def test_joined_on_standalone_channel_does_not_wait_for_settle():
+  now = [100.]
+  backend = backend_mock()
+  backend.channel.return_value = ('g', 6)
+  backend.connected = {6}
+  controller = HotspotController(backend, clock=lambda: now[0])
+  controller.station_seen = now[0]
+  assert controller.tick(CONFIG)['state'] == 'starting'
+  backend.start.assert_called_once_with(CONFIG, ('g', 6))
+
+
+def test_backend_joined_on_standalone_channel_is_connected_not_idle(tmp_path):
+  run = Mock(side_effect=lambda args, **kwargs: Mock(returncode=0, stdout='wpa_state=COMPLETED\nfreq=2437'))
+  backend = HotspotBackend(tmp_path, run=run, interfaces=Mock())
+  assert backend.channel() == ('g', 6) and backend.connected == {6} and backend.idle == []
+
+
+def test_keep_unmanaged_survives_missing_udevadm(tmp_path):
+  def command(args, **kwargs):
+    raise FileNotFoundError('udevadm')
+  backend = HotspotBackend(tmp_path, run=Mock(side_effect=command), interfaces=Mock(), udev_rule=tmp_path / 'rules.d' / 'x.rules')
+  backend.keep_unmanaged()
+  assert (tmp_path / 'rules.d' / 'x.rules').exists()
 
 
 @pytest.mark.parametrize('results,expected', [
@@ -474,3 +513,15 @@ def test_a_pause_request_expires_on_its_own_and_a_bad_file_never_pauses(tmp_path
   hotspot.clear_pause(path)
   hotspot.clear_pause(path)
   assert not path.exists()
+
+
+def test_hotspot_reports_whether_a_phone_is_on_it(tmp_path):
+  run = Mock(return_value=Mock(returncode=0, stdout='state=ENABLED\nchannel=149\nnum_sta_no_ht=0\nnum_sta[0]=2\n'))
+  assert HotspotBackend(root=tmp_path, run=run).ap_status() == {'ready': True, 'channel': 149, 'clients': 2}
+  status = tmp_path / 'status.json'
+  for value, expected in (({'active': True, 'clients': 0, 'updated': 95}, True), ({'active': True, 'clients': 1, 'updated': 95}, False),
+                          ({'active': True, 'clients': 0, 'updated': 80}, False), ({'active': True, 'updated': 95}, False),
+                          ({'active': False, 'clients': 0, 'updated': 95}, False)):
+    status.write_text(json.dumps(value))
+    assert unused(status, clock=lambda: 100) is expected
+  assert unused(tmp_path / 'missing.json') is False

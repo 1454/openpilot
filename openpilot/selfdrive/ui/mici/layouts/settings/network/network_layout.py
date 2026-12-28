@@ -40,9 +40,9 @@ class NetworkLayoutMici(NavScroller):
 
     def tethering_password_clicked():
       tethering_password = self._wifi_manager.tethering_password
-      # WPA2 passphrases are 8 to 63 characters, NetworkManager rejects anything else
+      # WPA2 passphrases are 8 to 63 bytes, networkd rejects anything else
       dlg = BigInputDialog("enter password...", tethering_password, minimum_length=8,
-                           confirm_callback=tethering_password_callback, text_validator=lambda text: len(text) <= 63)
+                           confirm_callback=tethering_password_callback, text_validator=lambda text: len(text.encode()) <= 63)
       gui_app.push_widget(dlg)
 
     txt_tethering = gui_app.texture("icons_mici/settings/network/tethering.png", 64, 54)
@@ -64,6 +64,9 @@ class NetworkLayoutMici(NavScroller):
     self._network_metered_btn = BigMultiToggle("network usage", ["default", "metered", "unmetered"], select_callback=network_metered_callback,
                                                description="Metered prevents large uploads on this Wi-Fi connection. Default uses the network's detected " +
                                                            "setting.")
+    self._tethering_toggle_btn.disabled_reason = "Wait for the hotspot change to finish."
+    self._tethering_password_btn.disabled_reason = "Wait for the hotspot change to finish."
+    self._network_metered_btn.disabled_reason = "Turn off the hotspot and connect to Wi-Fi to change metering."
     self._network_metered_btn.set_enabled(False)
 
     self._wifi_button = WifiNetworkButton(self._wifi_manager)

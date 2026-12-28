@@ -83,10 +83,6 @@ static bool gm_volt_cc_long = false;
 static bool gm_volt_cc_f1 = false;
 static bool gm_volt_cc_early_buttons = false;
 static bool gm_ordinary_cc_long = false;
-// Silverado/Sierra camera words. Stock cruise state stays off below the old
-// 24 mph gate, and the ECM brake switch follows the friction brakes there.
-static bool gm_silverado_camera_cruise = false;
-static bool gm_below_legacy_enable_speed = true;
 static bool gm_xt5_cc = false;
 static bool gm_malibu_cc_f1 = false;
 static bool gm_malibu_cc_stock = false;
@@ -98,7 +94,6 @@ static bool gm_volt_cc_main = false;
 static bool gm_volt_cc_active = false;
 static bool gm_volt_cc_forward_gear = false;
 static bool gm_volt_cc_speed = false;
-static bool gm_volt_cc_wheel_dir_ok = false;
 static bool gm_xt5_cc_transmission_forward = false;
 static bool gm_xt5_cc_wheels_unsupported = false;
 static bool gm_volt_cc_neutral = false;
@@ -134,6 +129,7 @@ static bool gm_volt_cc_current(void) {
 
 static bool gm_cc_gateway_invalid = false;
 static bool gm_volt_invalid = false;
+static bool gm_volt_ascm_camera_brake = false;
 static bool gm_volt_gateway_alt_brake = false;
 static uint8_t gm_cc_stock_button_counter = 0U;
 static bool gm_cc_stock_button_seen = false;
@@ -145,6 +141,7 @@ static bool gm_pedal_main_seen = false;
 static uint32_t gm_pedal_main_last_us = 0U;
 static bool gm_regen_gear_ready = false;
 static bool gm_bolt_pedal_drive_supported = false;
+static bool gm_bolt_pedal_ratio_status_ok = false;
 static bool gm_pedal_forward_gear_ready = false;
 static bool gm_acc_pedal_forward_owner = false;
 static bool gm_acc_pedal_dashboard_seen = false;
@@ -293,16 +290,7 @@ static void gm_rx_hook(const CANPacket_t *msg) {
         source = 0;
         gm_volt_cc_active = GET_BIT(msg, 39U);
         gm_volt_cc_stock_speed = (((uint32_t)msg->data[2] & 0xFU) << 8) | msg->data[3];
-        // Silverado openpilot longitudinal engages below the ECM's stock cruise bit.
-        // Stock inactive must not revoke an engagement the SET button already granted.
-        if (gm_ordinary_cc_long && !gm_malibu_cc_f1 && !gm_xt5_cc) {
-          if (gm_volt_cc_active && gm_volt_cc_main && !cruise_engaged_prev) {
-            enter_controls();
-          }
-          cruise_engaged_prev = gm_volt_cc_active && gm_volt_cc_main;
-        } else {
-          pcm_cruise_check(gm_volt_cc_active && gm_volt_cc_main);
-        }
+        pcm_cruise_check(gm_volt_cc_active && gm_volt_cc_main);
       } else if ((msg->addr == 0x1E1U) && (GET_LEN(msg) == 7U)) {
         source = 1;
         const uint8_t counter = msg->data[4] & 0x3U;
@@ -360,9 +348,8 @@ static void gm_rx_hook(const CANPacket_t *msg) {
         gm_volt_cc_speed = ((((uint32_t)msg->data[0] << 8) | msg->data[1]) >= 1242U) &&
                            ((((uint32_t)msg->data[2] << 8) | msg->data[3]) >= 1242U) &&
                            ((wheel_directions == 0x09U) || gm_xt5_cc_wheels_unsupported);
-        gm_volt_cc_wheel_dir_ok = ((wheel_directions & 0x7U) <= 1U) && ((wheel_directions >> 3) <= 1U);
       }
-      if (!gm_volt_cc_main || (!(gm_ordinary_cc_long && !gm_malibu_cc_f1 && !gm_xt5_cc) && !gm_volt_cc_active)) { controls_allowed = false; }
+      if (!gm_volt_cc_main || !gm_volt_cc_active) { controls_allowed = false; }
     }
 
     if (gm_volt_camera_removed || ((gm_bolt_pedal_removed || gm_bolt_present_cc_cancel) && !gm_pedal_acc) ||
@@ -429,8 +416,6 @@ static void gm_rx_hook(const CANPacket_t *msg) {
       int left_rear_speed = (msg->data[0] << 8) | msg->data[1];
       int right_rear_speed = (msg->data[2] << 8) | msg->data[3];
       vehicle_moving = (left_rear_speed > GM_STANDSTILL_THRSLD) || (right_rear_speed > GM_STANDSTILL_THRSLD);
-      // 1242 counts is about 24 mph, the old Silverado engage gate.
-      gm_below_legacy_enable_speed = (left_rear_speed < 1242) || (right_rear_speed < 1242);
     }
 
     // ACC steering wheel buttons (GM_CAM is tied to the PCM)
@@ -441,7 +426,7 @@ static void gm_rx_hook(const CANPacket_t *msg) {
       gm_cc_stock_button_seen = true;
       gm_cc_stock_button_last_us = microsecond_timer_get();
     }
-    if ((msg_matches(msg, 0x1E1U, 0U)) && (!gm_pcm_cruise || gm_silverado_camera_cruise)) {
+    if ((msg_matches(msg, 0x1E1U, 0U)) && !gm_pcm_cruise) {
       int button = (msg->data[5] & 0x70U) >> 4;
 
       // enter controls on falling edge of set or rising edge of resume (avoids fault)
@@ -479,19 +464,6 @@ static void gm_rx_hook(const CANPacket_t *msg) {
                                    (gm_sdgm && !gm_sdgm_brake_c9))) {
       brake_pressed = msg->data[1] >= 8U;
     }
-    // Driver pedal, not the ECM switch that the commanded friction brakes also set.
-    // 0xF1 is the driver pedal on ordinary camera cars. The ECM switch at low
-    // speed also follows the friction brakes openpilot is commanding.
-    if (gm_silverado_camera_cruise && (msg->addr == 0xF1U) && (msg->bus == 0U) && (GET_LEN(msg) >= 2U)) {
-      if (msg->data[1] >= 8U) {
-        brake_pressed = true;
-        controls_allowed = false;
-      } else if (gm_below_legacy_enable_speed) {
-        brake_pressed = false;
-      } else {
-        // Above 24 mph, 0xC9 owns clearing brake_pressed.
-      }
-    }
 
     if ((msg->addr == 0xF1U) && gm_volt_gateway_alt_brake) {
       brake_pressed = msg->data[1] >= 6U;
@@ -499,9 +471,7 @@ static void gm_rx_hook(const CANPacket_t *msg) {
 
     if ((msg_matches(msg, 0xC9U, 0U)) && (((gm_hw == GM_CAM) && !gm_camera_gateway) || (gm_camera_gateway && !gm_camera_pedal_f1)) && (!gm_ascm_intercept || gm_ascm_brake_c9) &&
         (!gm_sdgm || gm_sdgm_brake_c9) && !gm_volt_camera_cc) {
-      if (!(gm_silverado_camera_cruise && gm_below_legacy_enable_speed)) {
-        brake_pressed = GET_BIT(msg, 40U);
-      }
+      brake_pressed = GET_BIT(msg, 40U);
       if ((gm_pedal_acc || (gm_cancel_remap_enabled && gm_pedal_long)) && (GET_LEN(msg) == 8U)) {
         acc_main_on = GET_BIT(msg, 29U);
         gm_pedal_main_seen = true;
@@ -512,23 +482,14 @@ static void gm_rx_hook(const CANPacket_t *msg) {
 
     if (msg_matches(msg, 0x1C4U, 0U)) {
       if (!gm_pedal_long) {
-        gas_pressed = msg->data[5] != 0U;
+        gas_pressed = (msg->data[5] != 0U) && !gm_ascm_echo;
       }
 
       // enter controls on rising edge of ACC, exit controls when ACC off
       if (gm_pcm_cruise && !gm_cc_gateway_stock) {
         const uint8_t cruise_state = msg->data[1] >> 5;
         const bool cruise_engaged = (cruise_state != 0U) && (!gm_volt_camera_removed || (cruise_state != 3U));
-        // Camera stock cruise stays off below the old engage speed. SET already
-        // granted controls; an off state must not take them back.
-        if (gm_silverado_camera_cruise) {
-          if (cruise_engaged && !cruise_engaged_prev) {
-            enter_controls();
-          }
-          cruise_engaged_prev = cruise_engaged;
-        } else {
-          pcm_cruise_check(cruise_engaged);
-        }
+        pcm_cruise_check(cruise_engaged);
       } else if (gm_pedal_acc) {
         cruise_engaged_prev = (msg->data[1] >> 5) != 0U;
         gm_acc_status_seen = true;
@@ -576,7 +537,7 @@ static void gm_rx_hook(const CANPacket_t *msg) {
       const int track2 = (msg->data[2] << 8) | msg->data[3];
       const uint8_t state = msg->data[4] >> 4;
       const uint8_t counter = msg->data[4] & 0xFU;
-      const bool state_ok = (state == 0U) || ((state == 8U) && gm_bolt_pedal_drive_supported);
+      const bool state_ok = (state == 0U) || ((state == 8U) && gm_bolt_pedal_ratio_status_ok);
       gm_pedal_sensor_good = state_ok && (gm_pedal_crc(msg) == msg->data[5]) &&
                              (!gm_pedal_counter_seen || (counter != gm_pedal_counter_last)) &&
                              (track1 <= 4095) && (track2 <= 4095);
@@ -595,8 +556,7 @@ static void gm_rx_hook(const CANPacket_t *msg) {
       if (gm_gear_feed.bytes[5] == 2U) { gm_gear_feed.valid = false; }
     }
   }
-  if ((gm_volt_cc_long || gm_ordinary_cc_long) &&
-      (!gm_volt_cc_main || (!(gm_ordinary_cc_long && !gm_malibu_cc_f1 && !gm_xt5_cc) && !gm_volt_cc_active))) {
+  if ((gm_volt_cc_long || gm_ordinary_cc_long) && (!gm_volt_cc_main || !gm_volt_cc_active)) {
     gm_volt_cc_credit = false;
   }
 
@@ -668,6 +628,7 @@ static bool gm_vehicle_tx_hook(const CANPacket_t *msg) {
     int brake = ((msg->data[0] & 0xFU) << 8) + msg->data[1];
     brake = (0x1000 - brake) & 0xFFF;
     const bool ordinary_brake_violation = longitudinal_brake_checks(brake, *gm_long_limits);
+    tx &= !gm_volt_ascm_camera_brake || ((msg->bus == 2U) && gm_camera_brake_shape(msg));
     if (gm_auto_hold && !get_longitudinal_allowed()) {
       const bool sensor_ready = gm_camera_hold_sensor_ready();
       tx &= ((brake == 0) || sensor_ready) && gm_hold_brake_tx(msg, brake);
@@ -868,21 +829,16 @@ static bool gm_vehicle_tx_hook(const CANPacket_t *msg) {
     const bool direction = !gm_malibu_cc_stock && ((button == GM_BTN_SET) || (button == GM_BTN_RESUME));
     const bool cancel = button == GM_BTN_CANCEL;
     // Cruise set speed is 0.0625 km/h; each rear wheel count is 0.0311 km/h.
-    const bool silverado_cc_long = gm_ordinary_cc_long && !gm_malibu_cc_f1 && !gm_xt5_cc;
     const bool gas_set = (button == GM_BTN_SET) && gas_pressed && longitudinal_controls_allowed() &&
-                         gm_volt_cc_sources_current() && gm_volt_cc_main && (silverado_cc_long || gm_volt_cc_active) &&
-                         gm_volt_cc_forward_gear && (silverado_cc_long ? gm_volt_cc_wheel_dir_ok : gm_volt_cc_speed_ready()) && !brake_pressed && !regen_braking &&
+                         gm_volt_cc_sources_current() && gm_volt_cc_main && gm_volt_cc_active &&
+                         gm_volt_cc_forward_gear && gm_volt_cc_speed_ready() && !brake_pressed && !regen_braking &&
                          ((gm_volt_cc_stock_speed * 1250U) < (gm_volt_cc_wheel_speed_sum * 311U)) &&
                          (!gm_volt_cc_gas_set_seen || (safety_get_ts_elapsed(microsecond_timer_get(), gm_volt_cc_gas_set_us) >= 520000U));
-    const bool silverado_engage = silverado_cc_long && !gas_pressed && !safety_rx_checks_invalid &&
-                                  gm_volt_cc_sources_current() && gm_volt_cc_main && gm_volt_cc_forward_gear &&
-                                  gm_volt_cc_wheel_dir_ok && !brake_pressed && !regen_braking;
     const uint32_t direction_interval = gm_ordinary_cc_long ? 20000U : 200000U;
     const uint32_t cancel_interval = gm_ordinary_cc_long ? 20000U : 40000U;
     const bool allowed = gm_volt_cc_neutral && gm_volt_cc_credit &&
-                         ((direction && ((gm_volt_cc_current() && get_longitudinal_allowed()) || gas_set || silverado_engage)) ||
-                          (cancel && gm_volt_cc_sources_current() && gm_volt_cc_main &&
-                           (gm_volt_cc_active || (silverado_cc_long && controls_allowed))));
+                         ((direction && ((gm_volt_cc_current() && get_longitudinal_allowed()) || gas_set)) ||
+                          (cancel && gm_volt_cc_sources_current() && gm_volt_cc_main && gm_volt_cc_active));
     tx &= allowed && (msg->data[0] == 0U) && (msg->data[1] == 0U) && (msg->data[2] == 0U) &&
           (msg->data[3] == 1U) && (msg->data[4] == counter) &&
           (msg->data[5] == ((button << 4) | (checksum >> 8))) && (msg->data[6] == (uint8_t)checksum) &&
@@ -985,9 +941,43 @@ static bool gm_fwd_hook(int bus_num, int addr) {
           gm_pedal_brake_producer_current());
 }
 
+static void gm_configure_ascm_brake(safety_config *config, bool requested, bool admitted) {
+  if (requested && !admitted) {
+    gm_volt_invalid = true;
+    config->disable_forwarding = true;
+  }
+#ifdef ALLOW_DEBUG
+  if (admitted) {
+    // Keep the PT relay check and stock brake forwarding block. The TX hook
+    // admits only camera-bus brake commands for the matched ASCM harness.
+    enum { VOLT_ASCM_TX_CAPACITY = 8 };
+    static CanMsg volt_ascm_camera_brake_tx[VOLT_ASCM_TX_CAPACITY];
+    if (config->tx_msgs_len < VOLT_ASCM_TX_CAPACITY) {
+      for (int i = 0; i < config->tx_msgs_len; i++) {
+        volt_ascm_camera_brake_tx[i] = config->tx_msgs[i];
+      }
+      volt_ascm_camera_brake_tx[config->tx_msgs_len] = (CanMsg){0x315, 2, 5, .check_relay = false};
+      config->tx_msgs_len++;
+      config->tx_msgs = volt_ascm_camera_brake_tx;
+    } else {
+      gm_volt_invalid = true;
+    }
+  }
+#endif
+}
+
 static safety_config gm_init(uint16_t safety_param) {
   const bool envision_sdgm = safety_param == 0xE900U;
+  const uint16_t brake_base_word = gm_volt_ascm_brake_base_word(safety_param);
+  const bool volt_ascm_camera_brake_word = brake_base_word != safety_param;
+  gm_volt_ascm_camera_brake = false;
   uint16_t bolt_param = envision_sdgm ? 0x1001U : safety_param;
+#ifdef ALLOW_DEBUG
+  if (volt_ascm_camera_brake_word) {
+    gm_volt_ascm_camera_brake = true;
+    bolt_param = brake_base_word;
+  }
+#endif
   gm_bolt_pedal_removed = false;
   gm_bolt_removed_acc_seen = false;
   gm_bolt_removed_gear_seen = false;
@@ -1058,6 +1048,7 @@ static safety_config gm_init(uint16_t safety_param) {
     hold_config.extended_be = (gm_camera_ascm || gm_camera_sdgm) && !gm_camera_pedal_f1;
     if (gm_camera_gateway || gm_camera_ascm) { hold_config.tx_bus = 0U; }
   }
+  if (gm_volt_ascm_camera_brake) { hold_config.tx_bus = 2U; }
 #endif
   gm_hold_reset(&hold_config);
   if (gm_auto_hold) { param &= (uint16_t)(~GM_PARAM_PADDLE_SCHED); }
@@ -1107,9 +1098,6 @@ static safety_config gm_init(uint16_t safety_param) {
   gm_xt5_cc = safety_param == 0xC165U;
   gm_ordinary_cc_long = (safety_param == 0xC160U) || gm_malibu_cc_f1 || gm_xt5_cc;
   if (gm_ordinary_cc_long) { param = GM_PARAM_NO_ACC; }
-  gm_silverado_camera_cruise = (camera_param == 0xC170U) || (camera_param == 0xC171U) ||
-                                (camera_param == 0xC172U) || (camera_param == 0xC173U);
-  gm_below_legacy_enable_speed = true;
   gm_ordinary_camera_removed = camera_param == 0xC172U;
   gm_ordinary_camera_removed_long = false;
 #ifdef ALLOW_DEBUG
@@ -1471,7 +1459,6 @@ static safety_config gm_init(uint16_t safety_param) {
   gm_volt_cc_active = false;
   gm_volt_cc_forward_gear = false;
   gm_volt_cc_speed = false;
-  gm_volt_cc_wheel_dir_ok = false;
   gm_xt5_cc_transmission_forward = false;
   gm_xt5_cc_wheels_unsupported = false;
   gm_volt_cc_neutral = false;
@@ -1533,6 +1520,9 @@ static safety_config gm_init(uint16_t safety_param) {
   gm_pedal_main_last_us = 0U;
   gm_regen_gear_ready = false;
   gm_bolt_pedal_drive_supported = safety_param == 0x19DU;
+  // Bolt Pedal firmware reports 8 for a momentary channel-ratio excursion; handle it like 0.
+  gm_bolt_pedal_ratio_status_ok = gm_bolt_pedal_removed || (safety_param == 0xBDU) || (safety_param == 0x9DU) ||
+                                  (safety_param == 0x19DU) || (safety_param == 0x1CDU);
   gm_pedal_forward_gear_ready = false;
   gm_acc_pedal_forward_owner = param == 0x1CDU;
   gm_acc_pedal_dashboard_seen = false;
@@ -2012,6 +2002,7 @@ static safety_config gm_init(uint16_t safety_param) {
   if ((gm_hw == GM_ASCM) && !gm_camera_gateway) {
     ret.disable_forwarding = true;
   }
+  gm_configure_ascm_brake(&ret, volt_ascm_camera_brake_word, gm_volt_ascm_camera_brake);
   return ret;
 }
 
@@ -2020,10 +2011,18 @@ static bool gm_aol_mode_valid(void) {
   return !gm_volt_invalid && !gm_sdgm_invalid && !gm_cc_gateway_invalid && !gm_cc_pedal_volt_rejected;
 }
 
+static void gm_optional_rx(const CANPacket_t *msg) {
+  gm_bolt_cc_optional_rx(msg);
+  if ((current_safety_param == 0xE403U) && msg_matches(msg, 0x2FFU, 0U, 4U)) {
+    gm_ascm_sascm_seen = true;
+    gm_ascm_sascm_us = microsecond_timer_get();
+  }
+}
+
 const safety_hooks gm_hooks = {
   .init = gm_bolt_cc_init,
   .rx = gm_bolt_cc_rx,
-  .optional_rx = gm_bolt_cc_optional_rx,
+  .optional_rx = gm_optional_rx,
   .tx = gm_bolt_cc_tx,
   .fwd = gm_bolt_cc_fwd,
 };

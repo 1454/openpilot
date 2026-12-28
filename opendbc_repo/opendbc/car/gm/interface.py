@@ -9,6 +9,7 @@ from opendbc.car.gm.pedal_capability import pedal_candidate
 from opendbc.car.common.conversions import Conversions as CV
 from opendbc.car.gm.carcontroller import CarController
 from opendbc.car.gm.carstate import CarState
+from opendbc.car.gm.gmcan import create_volt_ascm_launch
 from opendbc.car.gm.radar_interface import RadarInterface, RADAR_HEADER_MSG, CAMERA_DATA_HEADER_MSG
 from opendbc.car.gm.values import (volt_cc_pedal_profile, CAR, CarControllerParams, EV_CAR, CAMERA_ACC_CAR, SDGM_CAR, ALT_ACCS,
                                    CanBus, GMSafetyFlags, GMFlags, PEDAL_BOLT_CAR, NO_ACC_BOLT_CAR, ASCM_INTERCEPT_CAR,
@@ -66,7 +67,15 @@ class CarInterface(CarInterfaceBase):
     return super().apply(c, now_nanos)
 
   def update(self, can_packets):
-    if self.CC.bolt_pedal_recovery:
+    if self.CS.volt_ascm_launch_feedback:
+      for stamp, packets in can_packets:
+        for address, data, bus in packets:
+          if bus == 0 and address == 0x2FF and len(data) == 4:
+            self.CS.volt_ascm_sascm_ns = stamp
+          if bus == 128 and address == 0x200 and len(data) == 6 and data[4] & 0x80 and data == create_volt_ascm_launch(data[4])[1]:
+            self.CS.volt_ascm_launch_ns = stamp
+            self.CS.volt_ascm_launch_counter = data[4] & 3
+    if self.CC.bolt_pedal_last_command is not None:
       self.CC.observe_pedal_rejections(can_packets)
     if self.CC.bolt_steering_ack_counter:
       self.CC.observe_steering_receipts(can_packets)
@@ -77,7 +86,7 @@ class CarInterface(CarInterfaceBase):
                          for address, raw, bus in reversed(packets) if bus == 0 and address == 0x1E1), None)
       if raw_button is not None:
         self.CS.volt_cc_raw_button = raw_button
-    if malibu_hybrid_profile(self.CP) is not None:
+    if self.CS.hybrid_profile is not None:
       self.CS.hybrid_buttons.observe_packets(can_packets)
     if (is_bolt_pedal_removed_profile(self.CP) or is_bolt_pedal_removed_profile(self.CP, stock_only=True)):
       self.CS.conventional_cancel_credit.observe(
@@ -694,7 +703,7 @@ class CarInterface(CarInterfaceBase):
           ret.openpilotLongitudinalControl, ret.pcmCruise = True, False
           ret.flags |= int(GMFlags.CC_LONG)
           ret.safetyConfigs[0].safetyParam = ORDINARY_CC_WORD
-          ret.minEnableSpeed = -1.
+          ret.minEnableSpeed = 24 * CV.MPH_TO_MS
           ret.longitudinalActuatorDelay = 1.
           ret.longitudinalTuning.kiBP, ret.longitudinalTuning.kiV = [0.], [.1]
           ret.stopAccel = -2.
@@ -756,8 +765,8 @@ class CarInterface(CarInterfaceBase):
       ret.safetyConfigs[0].safetyParam = ((0xC173 if ret.openpilotLongitudinalControl else 0xC172) if camera_removed else
                                          (0xC170 if ret.openpilotLongitudinalControl else 0xC171))
       ret.minSteerSpeed = 10 * CV.KPH_TO_MS
-      ret.minEnableSpeed = (-1. if candidate == CAR.CHEVROLET_SILVERADO or candidate in ALT_ACCS else
-                            5 * CV.KPH_TO_MS)
+      ret.minEnableSpeed = (0. if candidate == CAR.CHEVROLET_SILVERADO and ret.openpilotLongitudinalControl else
+                            -1. if candidate in ALT_ACCS else 5 * CV.KPH_TO_MS)
       ret.longitudinalTuning.kiBP = [5., 35., 60.]
       ret.longitudinalTuning.kiV = [.5, .5, .5]
       ret.stopAccel = -.25

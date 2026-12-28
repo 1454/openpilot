@@ -116,6 +116,24 @@ class TestModelPage(unittest.TestCase):
       self.assertEqual(session.model_snapshot.call_count, 2)
 
 
+class TestNavAwareFamily(unittest.TestCase):
+  def test_nav_models_get_their_own_family_and_lead_the_big_list(self):
+    from openpilot.starpilot.ui.umbra.model_family import family
+
+    nav = {"value": "n16-nav", "label": "N16 Nav", "requiresGpu": True, "selectable": True, "navAware": True, "released": "2026-10-15"}
+    newer = {"value": "newer", "label": "Newer", "requiresGpu": True, "selectable": True, "released": "2026-12-01"}
+    small = {"value": "small", "label": "Small", "requiresGpu": False, "selectable": True, "released": "2026-12-10"}
+    self.assertEqual(family(nav), "nav")
+    self.assertIsNone(family(newer))
+    self.assertEqual(family(nav | {"series": "Polaris Series"}), "polaris")
+    data = {"models": [newer, small, nav]}
+    self.assertEqual([m["value"] for m in model_catalog_rows(data, "date", "big")], ["n16-nav", "newer"])
+    self.assertEqual([m["value"] for m in model_catalog_rows(data, "date_oldest", "big")], ["n16-nav", "newer"])
+    best = nav | {"value": "n16t", "label": "N16 Nav T", "navRecommended": True, "released": "2026-12-20"}
+    self.assertEqual([m["value"] for m in model_catalog_rows({"models": [newer, nav, best]}, "date_oldest", "big")], ["n16t", "n16-nav", "newer"])
+    self.assertEqual([m["value"] for m in model_catalog_rows(data, "date", "")], ["small", "newer", "n16-nav"])
+
+
 class TestModelManager(unittest.TestCase):
   def setUp(self):
     self.small = {"value": "small", "label": "Small", "installed": True, "selectable": True, "requiresGpu": False}
@@ -331,6 +349,99 @@ class TestModelManager(unittest.TestCase):
         session.model_manager_snapshot.return_value = changed
         tap.release(x + w / 2, y + h / 2, .1, snapshot)
         session.model_manager_action.assert_not_called()
+
+  def large_download_picker(self):
+    from openpilot.starpilot.ui.runtime_app import StarShellSession
+
+    session = StarShellSession.__new__(StarShellSession)
+    session._mode, session.selected, session.profile = ShellMode.SETTINGS, Destination.DRIVING_MODEL, Profile.LARGE
+    session.model_page, session.model_filter, session.model_sort = "models:catalog", "all", "date"
+    session.model_source = mock.Mock()
+    session.model_source.snapshot.return_value = ModelStatus(BUNDLED_CURRENT, None, None, ModelHealth.UNAVAILABLE, False, None, None)
+    small = self.missing | {"value": "small-download", "requiresGpu": False}
+    session.model_manager_snapshot = mock.Mock(return_value=self.data | {"models": [small, self.missing]})
+    session.model_manager_action = mock.Mock(return_value={"message": "Starting download"})
+    return session
+
+  def test_large_bulk_download_choices_and_cancel(self):
+    from openpilot.system.ui.widgets import DialogResult
+
+    session = self.large_download_picker()
+    row = next(r for r in session.model_snapshot().rows if r.key == "models:downloads")
+    tap = FeatureUiAction("action", row=row, direction=1)
+    with mock.patch("openpilot.system.ui.widgets.option_dialog.MultiOptionDialog") as dialog, \
+         mock.patch("openpilot.system.ui.lib.application.gui_app.push_widget"):
+      session._models_ui(tap)
+      self.assertEqual(dialog.call_args.args, ("Download models", ["Small models only", "Include Chestnut (external GPU)"]))
+      dialog.return_value.selection = "Small models only"
+      dialog.call_args.kwargs["callback"](DialogResult.CANCEL)
+      session.model_manager_action.assert_not_called()
+      session._models_ui(tap)
+      dialog.call_args.kwargs["callback"](DialogResult.CONFIRM)
+      session.model_manager_action.assert_called_once_with("download_all", {"allowGpuWithoutGpu": False, "smallOnly": True})
+      session.model_manager_action.reset_mock()
+      session._models_ui(tap)
+      dialog.return_value.selection = "Include Chestnut (external GPU)"
+      dialog.call_args.kwargs["callback"](DialogResult.CONFIRM)
+      session.model_manager_action.assert_called_once_with("download_all", {"allowGpuWithoutGpu": True})
+
+      session.model_manager_action.reset_mock()
+      session._models_ui(tap)
+      dialog.return_value.selection = "Small models only"
+      data = session.model_manager_snapshot.return_value
+      session.model_manager_snapshot.return_value = data | {"isOnroad": True,
+                                                            "capabilities": data["capabilities"] | {"downloadAll": False}}
+      dialog.call_args.kwargs["callback"](DialogResult.CONFIRM)
+      session.model_manager_action.assert_not_called()
+
+    session.model_manager_snapshot.return_value = data | {"downloading": True}
+    row = next(r for r in session.model_snapshot().rows if r.key == "models:downloads")
+    session._models_ui(FeatureUiAction("action", row=row, direction=0))
+    session.model_manager_action.assert_called_once_with("cancel", {})
+
+  def test_large_individual_download_waits_for_fresh_offroad(self):
+    from openpilot.starpilot.models.manager import ModelManager
+    from openpilot.starpilot.ui.tests.test_runtime_snapshot import RuntimeSnapshotAdapter, ui_fake
+
+    session = self.large_download_picker()
+    ui = ui_fake()
+    ui.started = ui.sm["deviceState"].started = False
+    ui.params.values["IsOffroad"] = "1"
+    ui.sm.put("pandaStates", [], age_ns=400_000_000)
+    session.adapter = RuntimeSnapshotAdapter(ui)
+    manager = ModelManager.__new__(ModelManager)
+    manager.download_allowed = session.adapter.model_download_allowed
+    accepted = mock.Mock(return_value={"message": "Starting download"})
+
+    def guarded(action, payload):
+      manager._require_download_allowed()
+      return accepted(action, payload)
+
+    session.model_manager_action.side_effect = guarded
+    row = next(r for r in session.model_snapshot().rows if r.key == "model:small-download")
+    tap = FeatureUiAction("action", row=row, direction=1)
+    session._models_ui(tap)
+    self.assertEqual(session.notice, "Waiting to confirm offroad status")
+    session._poll_model_download(ShellMode.SETTINGS)
+    accepted.assert_not_called()
+    ui.sm.put("pandaStates", [])
+    session._poll_model_download(ShellMode.SETTINGS)
+    accepted.assert_called_once_with("download", {"model": "small-download", "allowGpuWithoutGpu": False})
+    self.assertIsNone(session._model_download_retry)
+
+    for onroad in (False, True):
+      accepted.reset_mock()
+      ui.sm.put("pandaStates", [], age_ns=400_000_000)
+      session._models_ui(tap)
+      self.assertIsNotNone(session._model_download_retry)
+      ui.started = onroad
+      mode = ShellMode.ONROAD if onroad else ShellMode.SETTINGS
+      with mock.patch("openpilot.starpilot.ui.runtime_models.time.monotonic", return_value=session._model_download_retry[1]):
+        session._poll_model_download(mode)
+      accepted.assert_not_called()
+      self.assertIsNone(session._model_download_retry)
+      if not onroad:
+        self.assertIn("require confirmed offroad", session.notice)
 
   def test_compact_catalog_keeps_installation_and_exclusion_visible_first(self):
     session = mock.Mock()

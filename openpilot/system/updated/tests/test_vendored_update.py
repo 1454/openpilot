@@ -162,6 +162,14 @@ class TestVendoredUpdate(unittest.TestCase):
     self.updated.handle_agnos_update.assert_not_called()
     self.assertFalse(self.updater.params.values["UpdateAvailable"])
 
+  def test_reboot_requires_the_staged_branch_and_commit(self):
+    for branch, commit, expected in ((BRANCH, self.initial_commit, "complete"), ("other", self.initial_commit, "error"),
+                                     (BRANCH, "1" * 40, "error")):
+      self.updater.params.put("UpdaterFastState", {"stage": "rebooting", "restartCommit": commit,
+                                                   "operation": {"state": "complete", "target": branch}})
+      self.updated.recover_fast_state(self.updater.params)
+      self.assertEqual(self.updater.params.get("UpdaterFastState")["stage"], expected)
+
   def test_emergency_fetch_restores_official_origin_in_finalized_tree(self):
     from openpilot.starpilot.software.update_sources import GITHUB
 
@@ -406,6 +414,39 @@ class TestVendoredUpdate(unittest.TestCase):
     self.updater.wake_automatic.assert_not_called()
     self.updated.init_overlay.assert_not_called()
 
+  def test_requested_check_waits_for_clock_without_reporting_an_error(self):
+    clock_set = threading.Event()
+    waiting = threading.Event()
+    def clock_valid():
+      waiting.set()
+      return clock_set.is_set()
+    with patch.object(self.updated, 'system_time_valid', side_effect=clock_valid), \
+         patch.object(self.updater, 'check_for_update') as check:
+      self.updater.request_check(branch=BRANCH)
+      worker = self.updater._check_thread
+      self.assertTrue(waiting.wait(timeout=5))
+      check.assert_not_called()
+      self.assertEqual(self.updater.params.get('UpdaterFastState')['check']['state'], 'checking')
+      clock_set.set()
+      worker.join(timeout=5)
+      check.assert_called_once_with(BRANCH)
+
+  def test_no_update_is_only_reported_after_a_check(self):
+    self.updater.set_params(False, 0, None)
+    self.assertIsNone(self.updater.params.get('UpdaterFetchAvailable'))
+    self.updater.check_for_update()
+    self.updater.set_params(True, 0, None)
+    self.assertIs(self.updater.params.get('UpdaterFetchAvailable'), False)
+
+  def test_requested_check_still_runs_when_the_clock_is_never_set(self):
+    with patch.object(self.updated, 'system_time_valid', return_value=False), \
+         patch.object(self.updated, 'CLOCK_WAIT', 0), patch.object(self.updater, 'check_for_update') as check:
+      self.updater.request_check(branch=BRANCH)
+      worker = self.updater._check_thread
+      if worker is not None:
+        worker.join(timeout=5)
+      check.assert_called_once_with(BRANCH)
+
   def test_download_refreshes_metadata_even_when_recent_check_is_cached(self):
     installed = self.root / 'installed'
     self.git(self.root, 'clone', '--no-local', str(self.merged), str(installed))
@@ -538,6 +579,64 @@ class TestVendoredUpdate(unittest.TestCase):
         self.assertEqual(self.updater.params.values["UpdaterOSUpdate"], expected)
         self.assertEqual(self.git(self.merged, "rev-parse", "HEAD"), self.initial_commit)
         self.updated.handle_agnos_update.assert_not_called()
+
+  def test_metadata_cache_skips_warm_fetch_but_refetches_truncated_history(self):
+    import json
+    for i in range(2):
+      (self.source / 'panda/README.md').write_text(f'change {i}\n')
+      target = self.commit_source(f'History {i}')
+    self.updater.check_for_update()
+    metadata = self.updated.METADATA_ROOT
+    receipt = json.loads((metadata / 'check-cache.json').read_text())[BRANCH]
+    self.assertEqual(receipt['count'], 3)
+    self.commands.clear()
+    self.updater.check_for_update()
+    self.assertFalse(any(command[:2] == ['git', 'fetch'] for command in self.commands))
+    (metadata / 'shallow').write_text(target + '\n')
+    self.assertEqual(self.git(metadata, 'rev-parse', f'refs/remotes/origin/{BRANCH}'), target)
+    self.assertEqual(self.git(metadata, 'rev-parse', f'refs/starpilot/recent/{BRANCH}'), target)
+    self.assertEqual(self.git(metadata, 'rev-list', '--count', '--first-parent', target), '1')
+    self.commands.clear()
+    self.updater.check_for_update()
+    self.assertTrue(any(command[:2] == ['git', 'fetch'] for command in self.commands))
+    self.assertEqual(self.git(metadata, 'rev-list', '--count', '--first-parent', target), '3')
+
+  def test_cached_metadata_retries_fetch_if_os_file_read_fails(self):
+    (self.source / 'launch_env.sh').write_text("export AGNOS_VERSION='13'\n")
+    self.commit_source('OS version')
+    self.updated.AGNOS = True
+    self.updated.HARDWARE.get_os_version.return_value = '12'
+    self.updater.check_for_update()
+    original_run = self.updated.run
+    failed = False
+    def run(command, cwd=None, **kwargs):
+      nonlocal failed
+      if command[:2] == ['git', 'show'] and not failed:
+        failed = True
+        raise subprocess.CalledProcessError(1, command)
+      return original_run(command, cwd, **kwargs)
+    self.updated.run = run
+    self.commands.clear()
+    self.updater.check_for_update()
+    self.assertTrue(failed)
+    self.assertTrue(any(command[:2] == ['git', 'fetch'] for command in self.commands))
+    self.assertEqual(self.updater.params.values['UpdaterOSUpdate'], {'branch': BRANCH, 'required': True})
+
+  def test_failed_metadata_fetch_invalidates_previous_receipt(self):
+    self.updater.check_for_update()
+    (self.source / 'panda/README.md').write_text('new head\n')
+    self.commit_source('New head')
+    original_run = self.updated.run
+    def run(command, cwd=None, **kwargs):
+      if command[:2] == ['git', 'fetch']:
+        raise subprocess.CalledProcessError(1, command)
+      return original_run(command, cwd, **kwargs)
+    self.updated.run = run
+    with self.assertRaises(subprocess.CalledProcessError):
+      self.updater.check_for_update()
+    receipts = json.loads((self.updated.METADATA_ROOT / 'check-cache.json').read_text())
+    self.assertNotIn(BRANCH, receipts)
+    self.assertEqual(self.updater.params.values['UpdaterOSUpdate'], {})
 
   def test_vendored_fetch_and_finalize(self):
     (self.source / "panda" / "README.md").write_text("Updated ordinary tracked source\n")
@@ -724,6 +823,32 @@ class TestVendoredUpdate(unittest.TestCase):
       final = self.finalized / obj.relative_to(self.merged)
       self.assertEqual(obj.stat().st_ino, final.stat().st_ino)
     self.assertFalse(any(command[:2] == ['git', 'gc'] for command in self.commands))
+
+  def test_zerog_conflict_stops_background_staging_and_rechecks_before_activation(self):
+    compat = self.updated.zerog_compat
+    root = self.root / "zerog"
+    root.mkdir()
+    honda = "opendbc_repo/opendbc/safety/modes/honda.h"
+    for name, text in ((compat.API, '{"Source":1}'), (compat.BRAND, 'DISPLAY_VERSION = "7.1.6"'), (honda, "changed code")):
+      (self.source / name).parent.mkdir(parents=True, exist_ok=True)
+      (self.source / name).write_text(text)
+    target = self.commit_source("Update Honda")
+    item = {"id": "honda", "name": "Honda module", "kind": "Source", "base": self.initial_commit, "source": "example",
+            "enabled": True, "files": [{"path": honda}]}
+    state = root / "state.json"
+    with patch.object(compat, "ROOT", root):
+      state.write_text(json.dumps({"installed": [item], "active": {}, "sources": []}))
+      with self.assertRaisesRegex(ValueError, "Honda module is incompatible"):
+        self.updater.fetch_update(background=True)
+      self.assertEqual(self.git(self.merged, "rev-parse", "HEAD"), self.initial_commit)
+      self.assertFalse((self.finalized / ".overlay_consistent").exists())
+      self.updated.handle_agnos_update.assert_not_called()
+      self.assertEqual(json.loads((root / "blocked.json").read_text())["target"], target)
+      state.unlink()
+      self.assertTrue(self.updater.fetch_update(background=True))
+      state.write_text(json.dumps({"installed": [item], "active": {}, "sources": []}))
+      with self.assertRaisesRegex(ValueError, "Honda module is incompatible"):
+        self.updated.validate_update_revision(str(self.finalized), "HEAD", BRANCH)
 
   def test_invalid_manifest_rejected_before_checkout(self):
     self.manifest["schema_version"] = 999

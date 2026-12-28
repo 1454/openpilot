@@ -48,6 +48,8 @@ def main():
   cores = {0, 1, 2, 7} if background_ui else {5}
   display_nice = 5 if background_ui else 0
   main_thread_configured = False
+  boot = os.environ.get("STARPILOT_ZEROG_BOOT")
+  startup_frames = 0
   if background_ui:
     drop_realtime()
     os.setpriority(os.PRIO_PROCESS, 0, display_nice)
@@ -75,6 +77,7 @@ def main():
     preview_authority = LiveContextSource(ui_state.params, messages=ui_state.sm,
                                           borrowed_messages=True, evidence_wait_ms=0)
     controllers = None if ui_state.replay_clock is not None else ControllerRuntime(ui_state.params, actions=layout.star._favorite_actions,
+                                    button_actions=layout.star.controller_button_actions,
                                     favorites=layout.star.favorites_owner.snapshot,
                                     invoke_favorite=layout.star.favorites_owner.invoke, authority=controller_authority, input_capture=game_input,
                                     vehicle=lambda: ui_state.CP, messages=lambda: ui_state.sm,
@@ -101,6 +104,16 @@ def main():
       after_present=device.finish_display_wake if device.defer_ignition_wake else None,
     ):
       if should_render:
+        if boot:
+          # This loop resumes only after the previous frame was presented.
+          startup_frames += 1
+          if startup_frames >= 6:
+            from openpilot.starpilot.zerog import ROOT, display_ready
+            try:
+              display_ready(ROOT, boot)
+            except OSError:
+              pass
+            boot = None
         if camera_core_ui and not main_thread_configured:
           # Display work stays below real-time driving and audio playback.
           drop_realtime()

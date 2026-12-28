@@ -11,9 +11,11 @@ import fcntl
 import time
 import threading
 import atexit
+import json
+import tempfile
 from pathlib import Path
 
-from openpilot.common.basedir import BASEDIR
+from openpilot.common.basedir import BASEDIR as RUNTIME_BASEDIR
 from openpilot.common.params import Params
 from openpilot.common.time_helpers import system_time_valid
 from openpilot.common.markdown import parse_markdown
@@ -24,6 +26,7 @@ from openpilot.common.version import get_build_metadata
 from openpilot.common.vendor_manifest import validate_revision
 from openpilot.starpilot.software.update_control import UpdaterControlError, UpdaterControlServer
 from openpilot.starpilot.software.preferences import AUTOMATIC_DOWNLOADS, download_permitted
+from openpilot.starpilot.software import zerog_compat
 from openpilot.starpilot.software.fast_update import (
   CONFLICT_WARNING, FastUpdateError, FastUpdateIncompatible, UntrackedConflict, fetch_files, legacy_os_compatible, required_os_version, run as run_git,
   validate_legacy_return,
@@ -40,6 +43,8 @@ OVERLAY_METADATA = os.path.join(STAGING_ROOT, "metadata")
 OVERLAY_MERGED = os.path.join(STAGING_ROOT, "merged")
 FINALIZED = os.path.join(STAGING_ROOT, "finalized")
 
+# The updater owns the release checkout even when manager is running from a ZeroG slot.
+BASEDIR = os.environ.get("STARPILOT_ZEROG_RELEASE", RUNTIME_BASEDIR)
 OVERLAY_INIT = Path(os.path.join(BASEDIR, ".overlay_init"))
 
 # do not allow to engage after this many hours onroad and this many routes
@@ -48,6 +53,9 @@ ROUTES_NO_CONNECTIVITY_MAX = 84
 # send an offroad prompt after this many hours onroad and this many routes
 HOURS_NO_CONNECTIVITY_PROMPT = 23
 ROUTES_NO_CONNECTIVITY_PROMPT = 80
+
+# Galaxy gives up on a check after 90 seconds
+CLOCK_WAIT = 45
 
 
 class UserRequest:
@@ -177,6 +185,63 @@ def run(cmd: list[str], cwd: str | None = None, *, download: bool = False, progr
   return subprocess.check_output(cmd, cwd=cwd, stderr=subprocess.STDOUT, encoding='utf8')
 
 
+def metadata_receipts(metadata: Path) -> dict:
+  try:
+    path = metadata / 'check-cache.json'
+    if path.stat().st_size > 131072:
+      return {}
+    data = json.loads(path.read_text())
+    return data if isinstance(data, dict) else {}
+  except (OSError, ValueError, UnicodeError):
+    return {}
+
+
+def save_metadata_receipts(metadata: Path, receipts: dict) -> None:
+  name = None
+  try:
+    with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=metadata, prefix='.check-cache-', delete=False) as f:
+      name = f.name
+      json.dump(receipts, f)
+      f.flush()
+      os.fsync(f.fileno())
+    os.replace(name, metadata / 'check-cache.json')
+  except (OSError, TypeError, ValueError):
+    if name is not None:
+      try:
+        os.unlink(name)
+      except OSError:
+        pass
+    try:
+      (metadata / 'check-cache.json').unlink(missing_ok=True)
+    except OSError:
+      pass
+
+
+def metadata_history_count(metadata: Path, commit: str) -> int:
+  return int(run(['git', 'rev-list', '--count', '--first-parent', f'-n{MAX_COMMITS}', commit], str(metadata)).strip())
+
+
+def metadata_check_error(error: Exception) -> str:
+  if isinstance(error, (subprocess.CalledProcessError, subprocess.TimeoutExpired)) and isinstance(error.cmd, (list, tuple)) and \
+      list(error.cmd[:3]) == ['git', 'ls-remote', '--heads']:
+    return 'Could not check the update servers. Check your connection and try again.'
+  return str(error)[:512]
+
+
+def metadata_cache_hit(metadata: Path, receipts: dict, source: str, branch: str, commit: str) -> bool:
+  entry = receipts.get(branch)
+  if not isinstance(entry, dict) or entry.get('source') != source or entry.get('commit') != commit or entry.get('depth') != MAX_COMMITS or \
+      type(entry.get('count')) is not int or not 1 <= entry['count'] <= MAX_COMMITS:
+    return False
+  try:
+    for ref in (f'refs/remotes/origin/{branch}', f'refs/starpilot/recent/{branch}'):
+      if run(['git', 'rev-parse', '--verify', f'{ref}^{{commit}}'], str(metadata)).strip() != commit:
+        return False
+    return metadata_history_count(metadata, commit) == entry['count']
+  except (OSError, ValueError, subprocess.SubprocessError):
+    return False
+
+
 def set_consistent_flag(consistent: bool) -> None:
   os.sync()
   consistent_file = Path(os.path.join(FINALIZED, ".overlay_consistent"))
@@ -300,6 +365,7 @@ def validate_update_revision(repo: str, revision: str, branch: str) -> bool:
     raise ValueError('Source tree contains reserved update readiness marker')
   manifest_entry = git('ls-tree', revision, '--', 'upstream-sync.json').strip()
   commit = git('rev-parse', '--verify', f'{revision}^{{commit}}').strip()
+  zerog_compat.check_revision(git, commit)
   if not manifest_entry and commit in TRUSTED_LEGACY_RELEASES.get(branch, ()):
     validate_legacy_return(git, revision, branch)
     launch = git('show', f'{revision}:launch_env.sh')
@@ -451,6 +517,7 @@ class Updater:
       validate_update_revision(FINALIZED, 'HEAD', self.get_branch(FINALIZED))
       if not idle() or not parked() or self.params.get_bool('DisableUpdates') or self.params.get_bool('DoReboot'):
         return False
+      self._write_progress(restartCommit=self.get_commit_hash(FINALIZED))
       self.progress('rebooting', 'Update ready. Restarting device...')
       self.params.put_bool('DoReboot', True, block=True)
       return True
@@ -474,7 +541,7 @@ class Updater:
     if self.params.get_bool('DisableUpdates') or self.params.get_bool('DoReboot'):
       raise UpdaterControlError('Updates disabled or restart pending')
     self._write_progress(operation=new_operation(action, branch or self.target_branch, selected_commit, commit),
-                         stage='preparing', detail='Update request accepted.', percent=None, background=background)
+                         stage='preparing', restartCommit=None, detail='Update request accepted.', percent=None, background=background)
 
   def finish_operation(self, error=None):
     with self._progress_lock:
@@ -504,6 +571,10 @@ class Updater:
         self._check_thread.start()
 
   def _run_checks(self):
+    # HTTPS fails until the clock is set after boot.
+    deadline = time.monotonic() + CLOCK_WAIT
+    while not system_time_valid() and time.monotonic() < deadline and not self._closed.wait(0.5):
+      pass
     while not self._closed.is_set():
       with self._request_lock:
         request, self._pending_check = self._pending_check, None
@@ -519,7 +590,7 @@ class Updater:
             download_permitted(self.params, manual=False) and self.update_available and not self.latest_update_ready):
           self.wake_automatic()
       except Exception as error:
-        self._write_progress(check={'state': 'error', 'branch': branch, 'detail': str(error)[:512], 'completedAt': time.monotonic()})
+        self._write_progress(check={'state': 'error', 'branch': branch, 'detail': metadata_check_error(error), 'completedAt': time.monotonic()})
 
   def close(self):
     self._closed.set()
@@ -581,7 +652,8 @@ class Updater:
     self.params.put("UpdateFailedCount", failed_count, block=True)
     self.params.put("UpdaterTargetBranch", self.target_branch, block=True)
 
-    self.params.put_bool("UpdaterFetchAvailable", self.update_available, block=True)
+    if self._branches_checked:
+      self.params.put_bool("UpdaterFetchAvailable", self.update_available, block=True)
     if len(self.branches):
       self.params.put("UpdaterAvailableBranches", ','.join(self.branches.keys()), block=True)
 
@@ -656,7 +728,8 @@ class Updater:
         self._write_progress(check={'state': 'complete', 'branch': branch, 'detail': 'Version metadata refreshed.',
                                     'completedAt': time.monotonic()})
       except Exception as error:
-        self._write_progress(check={'state': 'error', 'branch': branch, 'detail': str(error)[:512], 'completedAt': time.monotonic()})
+        cloudlog.exception('Update metadata check failed')
+        self._write_progress(check={'state': 'error', 'branch': branch, 'detail': metadata_check_error(error), 'completedAt': time.monotonic()})
         raise
 
   def _check_for_update(self, branch) -> None:
@@ -670,6 +743,10 @@ class Updater:
     metadata.parent.mkdir(parents=True, exist_ok=True)
     if not (metadata / 'HEAD').is_file():
       run(['git', 'init', '--bare', str(metadata)], str(metadata.parent))
+      try:
+        (metadata / 'check-cache.json').unlink(missing_ok=True)
+      except OSError:
+        pass
     remote = run(['git', 'remote', 'get-url', 'origin'], BASEDIR).strip()
     run(['git', 'config', 'remote.origin.url', remote], str(metadata))
     setup_git_options(str(metadata))
@@ -708,14 +785,38 @@ class Updater:
     # Fetch history and trees, not artifact contents, for the version list.
     def metadata_progress(detail):
       self._write_progress(check={'state': 'checking', 'branch': branch, 'detail': detail[:512]})
-    run(["git", "fetch", '--progress', f"--depth={MAX_COMMITS}", "--filter=blob:none", "--no-tags", "--no-recurse-submodules",
-         "origin", f"+{new_commit}:refs/remotes/origin/{new_branch}"], str(metadata),
-        progress=metadata_progress, cancelled=self._closed.is_set, timeout=30)
-    run(["git", "update-ref", f"refs/starpilot/recent/{new_branch}", new_commit], str(metadata))
+    receipts = metadata_receipts(metadata)
+    cached = metadata_cache_hit(metadata, receipts, self._update_source, new_branch, new_commit)
+
+    def fetch_metadata():
+      receipts.pop(new_branch, None)
+      save_metadata_receipts(metadata, receipts)
+      run(["git", "fetch", '--progress', f"--depth={MAX_COMMITS}", "--filter=blob:none", "--no-tags", "--no-recurse-submodules",
+           "origin", f"+{new_commit}:refs/remotes/origin/{new_branch}"], str(metadata),
+          progress=metadata_progress, cancelled=self._closed.is_set, timeout=30)
+      run(["git", "update-ref", f"refs/starpilot/recent/{new_branch}", new_commit], str(metadata))
+      try:
+        count = metadata_history_count(metadata, new_commit)
+        if 1 <= count <= MAX_COMMITS:
+          receipts[new_branch] = {'source': self._update_source, 'commit': new_commit, 'depth': MAX_COMMITS, 'count': count}
+          save_metadata_receipts(metadata, receipts)
+      except (OSError, ValueError, subprocess.SubprocessError):
+        pass
+
+    if not cached:
+      fetch_metadata()
     if AGNOS:
       try:
-        version = required_os_version(run(["git", "show", f"{new_commit}:launch_env.sh"], str(metadata),
-                                          download=True, cancelled=self._closed.is_set, timeout=30))
+        try:
+          launch_env = run(["git", "show", f"{new_commit}:launch_env.sh"], str(metadata),
+                           download=True, cancelled=self._closed.is_set, timeout=30)
+        except (OSError, subprocess.SubprocessError):
+          if not cached:
+            raise
+          fetch_metadata()
+          launch_env = run(["git", "show", f"{new_commit}:launch_env.sh"], str(metadata),
+                           download=True, cancelled=self._closed.is_set, timeout=30)
+        version = required_os_version(launch_env)
         current_os = HARDWARE.get_os_version()
         if version and current_os:
           self.params.put("UpdaterOSUpdate", {"branch": new_branch, "required": version != current_os}, block=True)
@@ -836,6 +937,7 @@ class Updater:
     admitted()
     self.params.put_bool("UpdateAvailable", True, block=True)
     self.params.put("UpdaterState", "updating...", block=True)
+    self._write_progress(restartCommit=self.get_commit_hash(FINALIZED))
     progress("rebooting", "Update installed. Restarting device.")
     self.params.put_bool("DoReboot", True, block=True)
     return "reboot-requested"
@@ -884,7 +986,7 @@ class Updater:
     if check_forward:
       def lineage_git(*args):
         return run(['git', *args], OVERLAY_MERGED)
-      if not update_is_forward(lineage_git, self.get_commit_hash(BASEDIR), fetched_commit):
+      if not update_is_forward(lineage_git, self.get_commit_hash(BASEDIR), fetched_commit, source=self._update_source):
         raise FastUpdateError('This update host has no verified forward update for the installed branch')
     # Validate before checkout or executing any target code. Legacy returns are
     # restricted to known release branches and must already support this OS.
@@ -944,6 +1046,14 @@ def recover_fast_state(params):
   if state.get('check', {}).get('state') == 'checking':
     state['check'] = {**state['check'], 'state': 'error', 'completedAt': time.monotonic(),
                       'detail': 'Metadata check was interrupted when the updater restarted. Retry the check.'}
+  if state.get('stage') == 'rebooting' and isinstance(request, dict) and request.get('state') == 'complete':
+    expected = state.pop('restartCommit', None) or request.get('selectedCommit')
+    try:
+      if (expected and run(['git', 'rev-parse', 'HEAD'], BASEDIR).strip() == expected and
+          run(['git', 'rev-parse', '--abbrev-ref', 'HEAD'], BASEDIR).strip() == request.get('target')):
+        state.update(stage='complete', detail='Update installed successfully.')
+    except (OSError, subprocess.SubprocessError):
+      cloudlog.exception('Unable to verify the installed update after restart')
   if state.get('stage') not in ('complete', 'error'):
     state.update(version=1, stage='error',
                  detail='Update process restarted before completion; check the installed version and retry.')
@@ -952,6 +1062,8 @@ def recover_fast_state(params):
 
 
 def main() -> None:
+  # own process group, so manager also stops git gc's children
+  os.setpgrp()
   params = Params()
 
   if params.get_bool("DisableUpdates"):

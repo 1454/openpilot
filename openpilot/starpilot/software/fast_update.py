@@ -8,6 +8,7 @@ import signal
 import tempfile
 
 from openpilot.starpilot.galaxy.companion import phone_uplink_active
+from openpilot.starpilot.software import zerog_compat
 from openpilot.starpilot.software.history import MAX_COMMITS
 from openpilot.starpilot.software.update_sources import official_origin, update_is_forward, update_source
 
@@ -202,6 +203,7 @@ def cached_version_path(paths, branch, commit):
   return None
 
 
+@zerog_compat.exclusive(FastUpdateError)
 def fast_update(repo, branch, *, params, parked, expected_commit, current_os=None, invalidate=None, run=run, rollback=False,
                 progress=None, sleep=None, selected_commit=None, versions_only=False, approved_conflict=None, cache_paths=()):
   repo = Path(repo)
@@ -275,6 +277,7 @@ def fast_update(repo, branch, *, params, parked, expected_commit, current_os=Non
     history_limit = MAX_COMMITS if selected_commit is not None else RECENT_VERSION_LIMIT
     notify('fetching', f'Fetching {"recent versions" if recent else "latest shallow commit"} on {branch}...')
     origin = git('remote', 'get-url', 'origin').strip()
+    source = None
     check_forward = False
     if official_origin(origin):
       source, _, check_forward = update_source(origin, lambda url: git('ls-remote', '--heads', url, f'refs/heads/{branch}'))
@@ -285,7 +288,7 @@ def fast_update(repo, branch, *, params, parked, expected_commit, current_os=Non
     git('fetch', '--progress', f'--depth={depth}', '--filter=blob:none',
         '--no-tags', '--no-recurse-submodules', 'origin', f'refs/heads/{branch}')
     target = git('rev-parse', 'FETCH_HEAD^{commit}').strip()
-    if check_forward and not update_is_forward(git, previous, target):
+    if check_forward and not update_is_forward(git, previous, target, source=source):
       raise FastUpdateError('This update host has no verified forward update for the installed branch')
     if recent:
       members = git('log', '--first-parent', f'-{history_limit}', '--format=%H', target, '--').splitlines()
@@ -325,6 +328,10 @@ def fast_update(repo, branch, *, params, parked, expected_commit, current_os=Non
       raise FastUpdateIncompatible('Fast Update requires prebuilt releases; use a full validated update')
   if not legacy_return and not valid_receipt(git, target) and revision_digest(git, previous) != revision_digest(git, target):
     raise FastUpdateIncompatible('Native build inputs or artifacts changed without a matching build receipt; use a full validated update')
+  try:
+    zerog_compat.check_revision(git, target)
+  except (ValueError, TypeError, KeyError, OSError, AttributeError, subprocess.SubprocessError) as error:
+    raise FastUpdateError(str(error) if str(error).startswith("ZeroG:") else "Could not verify ZeroG compatibility. Update stopped.") from error
   collisions = conflicting_paths(repo, git, target)
   if approved_conflict is not None and approved_conflict.target != target:
     raise FastUpdateError('Update target changed. Review the new update before continuing.')
