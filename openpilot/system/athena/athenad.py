@@ -303,12 +303,14 @@ def network_metered() -> bool:
 
 def cb(sm, item, tid, end_event: threading.Event, sz: int, cur: int) -> None:
   # Abort transfer if connection changed to metered after starting upload
-  if phone_uplink_active() or end_event.is_set():
+  # or if athenad is shutting down to re-connect the websocket
+  params = Params()
+  if phone_uplink_active() or end_event.is_set() or params.get_bool("EndDriverMonitoring") or params.get_bool("NoUploads"):
     raise AbortTransferException
   if not item.allow_cellular:
     if (time.monotonic() - sm.recv_time['deviceState']) > DEVICE_STATE_UPDATE_INTERVAL:
       sm.update(0)
-      if sm['deviceState'].networkMetered and network_metered() and not Params().get_bool("AlwaysAllowUploads"):
+      if sm['deviceState'].networkMetered and network_metered() and not params.get_bool("AlwaysAllowUploads"):
         raise AbortTransferException
 
   cur_upload_items[tid] = replace(item, progress=cur / sz if sz else 1)
@@ -344,7 +346,9 @@ def upload_handler(end_event: threading.Event) -> None:
       sm.update(0)
       metered = network_metered()
       network_type = sm['deviceState'].networkType.raw
-      if phone_uplink_active() or (metered and not item.allow_cellular and not Params().get_bool("AlwaysAllowUploads")):
+      params = Params()
+      if (phone_uplink_active() or params.get_bool("EndDriverMonitoring") or params.get_bool("NoUploads") or
+          (metered and not item.allow_cellular and not params.get_bool("AlwaysAllowUploads"))):
         retry_upload(tid, end_event, False)
         continue
 

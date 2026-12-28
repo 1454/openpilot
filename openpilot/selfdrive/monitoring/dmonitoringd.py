@@ -33,8 +33,12 @@ def dmonitoringd_thread():
 
   allow_manumatic = _read_allow_manumatic(params)
   cp_checked = allow_manumatic is not None
-  DM = DriverMonitoring(rhd_saved=params.get_bool("IsRhdDetected"), always_on=params.get_bool("AlwaysOnDM"),
-                        allow_manumatic=bool(allow_manumatic))
+  DM = DriverMonitoring(
+    rhd_saved=params.get_bool("IsRhdDetected"),
+    always_on=params.get_bool("AlwaysOnDM"),
+    allow_manumatic=bool(allow_manumatic),
+    monitoring_ended=params.get_bool("EndDriverMonitoring"),
+  )
   demo_mode=False
 
   # 20Hz <- dmonitoringmodeld
@@ -58,6 +62,7 @@ def dmonitoringd_thread():
     # load live always-on toggle
     if sm['driverStateV2'].frameId % 40 == 1:
       DM.always_on = params.get_bool("AlwaysOnDM")
+      DM.monitoring_ended = params.get_bool("EndDriverMonitoring")
       demo_mode = params.get_bool("IsDriverViewEnabled")
       if not cp_checked:
         allow_manumatic = _read_allow_manumatic(params)

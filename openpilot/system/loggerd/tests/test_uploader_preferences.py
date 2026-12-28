@@ -29,7 +29,11 @@ class TestUploadPreferences(unittest.TestCase):
       def get_bool(self, key):
         state.reads.append(key)
         current = observations[max(0, state.index)]
-        return current.get('allow', False) if key == 'AlwaysAllowUploads' else current.get('offroad', False)
+        if key == 'AlwaysAllowUploads':
+          return current.get('allow', False)
+        if key in ('EndDriverMonitoring', 'NoUploads'):
+          return current.get('stop_uploads', False)
+        return current.get('offroad', False)
 
     class Master:
       def update(self, _):
@@ -85,6 +89,12 @@ class TestUploadPreferences(unittest.TestCase):
                                 force_wifi=force_wifi)
           self.assertEqual(state.calls, [(2, not allow), (2, not allow)])
           self.assertEqual(state.phone_checks, [0, 1, 2])
+
+  def test_dm_upload_stop_blocks_uploads_even_with_always_allow_uploads(self):
+    for allow in (False, True):
+      with self.subTest(allow=allow):
+        state = self.run_loop([{'stop_uploads': True, 'allow': allow, 'metered': False}])
+        self.assertEqual(state.calls, [])
 
   def test_typed_persistent_default_is_off(self):
     keys = Path(__file__).parents[3].joinpath('common/params_keys.h').read_text()

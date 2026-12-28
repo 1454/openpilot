@@ -141,16 +141,16 @@ class AxisAlerts:
                    sm.valid['selfdriveState'] and sm.alive['selfdriveState'])
     lateral_known = intent is not None and (intent.pauseLateral or intent.lateralArmed or state_fresh)
     axis = current_axis(sm, now_ns=now_ns) if 'aolAxisState' in sm.logMonoTime else None
+    # Keep the episode clocks. They must not play engage or disengage.
+    # Cruise on and off still arrive as the alert from selfdriveState.
     lateral = 0 if self.suppress_lateral else self.lateral.update(
       intent if lateral_known else None,
       bool(intent and not intent.pauseLateral and
            (intent.lateralArmed or (state_fresh and sm['selfdriveState'].active))), axis, now_ns)
-    longitudinal = self.longitudinal.update(
+    self.longitudinal.update(
       intent.producerSessionId if intent is not None and state_fresh else None,
       intent.sequence if intent is not None else 0,
       bool(intent is not None and state_fresh and sm['selfdriveState'].enabled and not intent.pauseLongitudinal), now_ns)
-    extra_sound = (AudibleAlert.disengage if min(lateral, longitudinal) < 0 else
-                   AudibleAlert.engage if max(lateral, longitudinal) > 0 else AudibleAlert.none)
     aol_on = lateral > 0 and intent is not None and intent.lateralArmed
     aol_off = lateral < 0 and self.lateral_was_aol
     if intent is not None:
@@ -171,14 +171,5 @@ class AxisAlerts:
           self.chime_volume = None
       if native_sound != self.native_sound and native_sound in (AudibleAlert.engage, AudibleAlert.disengage):
         self.last_sound, self.last_sound_at = native_sound, now_ns
-      self.native_sound = native_sound
-      return native_sound
-
     self.native_sound = native_sound
-    if extra_sound != AudibleAlert.none:
-      if extra_sound == self.last_sound and now_ns - self.last_sound_at < COALESCE_NS:
-        return AudibleAlert.none
-      self.last_sound, self.last_sound_at = extra_sound, now_ns
-      if (extra_sound == AudibleAlert.engage and aol_on) or (extra_sound == AudibleAlert.disengage and aol_off):
-        self.chime_volume = AOL_ENGAGE_VOLUME
-    return extra_sound
+    return native_sound
