@@ -239,6 +239,8 @@ def starpilot_main():
   longitudinal_planner = LongitudinalPlanner(CP, developer_tuning=read_tuning(params, CP),
                                              navigation_slowdown_percent=navigation_slowdown_percent,
                                              navigation_auto_drive=auto_drive)
+  # Tests construct the planner with no params daemon, so both E2E toggles stay off.
+  longitudinal_planner.added_toggles.params = params
   from openpilot.starpilot.navigation.nav_model_feed import PlanFeed
   nav_model = PlanFeed.open(params) if CP.openpilotLongitudinalControl and 'REPLAY' not in os.environ else None
   downhill_request_ns = -1_000_000_000

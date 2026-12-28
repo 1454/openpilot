@@ -14,8 +14,12 @@ from opendbc.car.structs import car
 from openpilot.common.filter_simple import FirstOrderFilter
 from openpilot.common.params import Params
 from openpilot.common.realtime import DT_MDL, Priority, config_realtime_process, set_core_affinity
+from openpilot.common.transformations.orientation import rot_from_euler
 from openpilot.common.swaglog import cloudlog
 from openpilot.common.simple_kalman import KF1D
+from openpilot.selfdrive.controls.lib.added_toggles import AddedToggles
+from openpilot.selfdrive.controls.lib.lead_distance_velocity import DistanceLeadVelocity, apply_distance_lead_velocity
+from openpilot.selfdrive.controls.lib.lead_pipeline import FUTURE_KEY, LEAD_TOGGLE_KEYS, RESPONSIVE_KEY, TRACKER_KEY, LeadPipeline
 from openpilot.starpilot.conditional_mode.adjacent import (
   CLOCK_PAIR_MAX_SKEW_NS, MODEL_EOF_MAX_AGE_NS, MODEL_MAX_AGE_NS, SOURCE_MAX_AGE_NS,
   AdjacentFrame, AdjacentObservation, AdjacentTrack, MonoSource, UNKNOWN, evaluate,
@@ -296,13 +300,18 @@ class RadarD:
   def __init__(self, delay: float = 0.0, *, adjacent_enabled: bool = False, radar_available: bool = False,
                clock_pair_fn=None, honda_bosch_a_radar: bool = False, use_voacc: bool = False,
                path_aware_low_speed: bool = False, ford_raw_radar: bool = False, ford_raw_lead: bool = True,
-               tesla_preap_radar: bool = False, far_lead_scale: float = 0.):
+               tesla_preap_radar: bool = False, far_lead_scale: float = 0.,
+               params: Params | None = None, longitudinal_enabled: bool = True):
     self.far_lead = None
     if far_lead_scale and not use_voacc and radar_available:
       from openpilot.starpilot.longitudinal.far_lead import FarLead
       self.far_lead = FarLead(far_lead_scale)
     self.use_voacc = use_voacc
     self.path_aware_low_speed = path_aware_low_speed
+    self._params = params
+    self._longitudinal_enabled = bool(longitudinal_enabled)
+    self._distance_velocity_enabled = False
+    self._distance_velocity_frame = -100
     self.tracks: dict[int, Track] = {}
     self.ford_raw_radar = ford_raw_radar
     self.ford_raw_lead = ford_raw_radar and ford_raw_lead
@@ -320,6 +329,9 @@ class RadarD:
     from opendbc.car.honda.bosch_a_radar import BOSCH_A_FREQ_HZ
     self.kalman_params = KalmanParams(1.0 / BOSCH_A_FREQ_HZ if self.honda_bosch_a is not None else DT_MDL)
     self.lead_prob_filters = [FirstOrderFilter(0.0, 0.2, DT_MDL) for _ in range(2)]
+    self.distance_lead_velocity = [DistanceLeadVelocity(), DistanceLeadVelocity()]
+    self.lead_toggles = AddedToggles(LEAD_TOGGLE_KEYS, params)
+    self.lead_pipeline = LeadPipeline()
 
     self.v_ego = 0.0
     self.v_ego_hist = deque([0.0], maxlen=int(round(delay / DT_MDL))+1)
@@ -410,6 +422,34 @@ class RadarD:
         frame.model_eof_boot_ns - frame.expected_boot_minus_mono_ns - frame.sample_skew_ns + MODEL_EOF_MAX_AGE_NS,
       )
 
+  @staticmethod
+  def _association_yaw_rate(sm, timestamp):
+    """Optional measured yaw for lead identity. A missing sample is not a radar fault."""
+    try:
+      names = ('deviceMotion', 'extrinsicsCalibration')
+      if not all(sm.seen.get(name, False) and sm.valid[name] for name in names):
+        return None
+      motion, calibration = (sm[name] for name in names)
+      angular = motion.angularVelocityDevice
+      values = tuple(float(v) for v in (angular.x, angular.y, angular.z))
+      stds = (angular.xStd, angular.yStd, angular.zStd)
+      rpy = tuple(float(v) for v in calibration.rpyCalib)
+      measured = motion.timestamp * 1e-9
+      published = sm.logMonoTime.get('deviceMotion', 0) * 1e-9
+      calibrated = sm.logMonoTime.get('extrinsicsCalibration', 0) * 1e-9
+      if not (all(math.isfinite(v) for v in (timestamp, measured, published, calibrated, *values, *rpy))
+              and len(rpy) == 3 and all(math.isfinite(v) and v >= 0. for v in stds)
+              and motion.inputsOK and motion.sensorsOK and motion.posenetOK and angular.valid
+              and str(calibration.calStatus) == 'calibrated'
+              and 0. <= measured <= timestamp and measured <= published <= timestamp + .1
+              and timestamp - measured <= .1 + 1e-6
+              and 0. <= calibrated <= measured and timestamp - calibrated <= 2. + 1e-6):
+        return None
+      yaw = float((rot_from_euler(rpy).T @ values)[2])
+      return yaw if math.isfinite(yaw) else None
+    except (AttributeError, KeyError, TypeError, ValueError, OverflowError):
+      return None
+
   def _update_tracks(self, tracks: dict[int, Track], ar_pts: dict[int, list[float]]) -> None:
     # *** remove missing points from meta data ***
     for ids in list(tracks):
@@ -466,15 +506,28 @@ class RadarD:
         else:
           self.lead_prob_filters[i].update(lead_prob)
 
+      if self._params is not None and self._longitudinal_enabled:
+        sm_frame = getattr(sm, 'frame', 0)
+        if sm_frame - self._distance_velocity_frame >= 20:
+          self._distance_velocity_frame = sm_frame
+          try:
+            self._distance_velocity_enabled = bool(
+              not self._params.get_bool("SafeMode") and self._params.get_bool("LeadDistanceVelocity")
+            )
+          except Exception:
+            self._distance_velocity_enabled = False
+      else:
+        self._distance_velocity_enabled = False
+
       if self.use_voacc:
-        self.radar_state.leadOne = get_lead(self.v_ego, self.ready, {}, leads[0], model_v_ego,
-                                          self.lead_prob_filters[0].x, low_speed_override=False)
-        self.radar_state.leadTwo = get_lead(self.v_ego, self.ready, {}, leads[1], model_v_ego,
-                                          self.lead_prob_filters[1].x, low_speed_override=False)
+        lead_one = get_lead(self.v_ego, self.ready, {}, leads[0], model_v_ego,
+                            self.lead_prob_filters[0].x, low_speed_override=False)
+        lead_two = get_lead(self.v_ego, self.ready, {}, leads[1], model_v_ego,
+                            self.lead_prob_filters[1].x, low_speed_override=False)
       elif self.honda_bosch_a is not None:
-        self.radar_state.leadOne, self.radar_state.leadTwo = self.honda_bosch_a.leads(sm, self, model_v_ego)
+        lead_one, lead_two = self.honda_bosch_a.leads(sm, self, model_v_ego)
       elif self.tesla_preap is not None:
-        self.radar_state.leadOne, self.radar_state.leadTwo = self.tesla_preap.leads(sm, self, model_v_ego, get_RadarState_from_vision)
+        lead_one, lead_two = self.tesla_preap.leads(sm, self, model_v_ego, get_RadarState_from_vision)
       else:
         low_speed = self.v_ego < V_EGO_STATIONARY and bool(self.tracks)
         lead_one = get_lead(self.v_ego, self.ready, self.tracks, leads[0], model_v_ego, self.lead_prob_filters[0].x,
@@ -489,8 +542,27 @@ class RadarD:
                                     self.raw_tracks, self.tracks, self.raw_lead_holds[0], self.ford_lead_memory[0])
           lead_two = raw_radar_lead(lead_two, self.v_ego, leads[1], self.lead_prob_filters[1].x,
                                     self.raw_tracks, self.tracks, self.raw_lead_holds[1], self.ford_lead_memory[1])
-        self.radar_state.leadOne = lead_one
-        self.radar_state.leadTwo = lead_two
+      toggles = self.lead_toggles.update(self._longitudinal_enabled and self.honda_bosch_a is None and self.tesla_preap is None)
+      tracker_enabled = toggles[TRACKER_KEY] and not self.lead_pipeline.failed
+      if tracker_enabled or self.lead_pipeline.was_enabled:
+        model = sm['modelV2']
+        yaw_rate = float(model.orientationRate.z[0]) if len(model.orientationRate.z) else None
+        stamp = self.radar_state.mdMonoTime * 1e-9
+        lead_one, lead_two = self.lead_pipeline.update(
+          leads_v3, [lead_one, lead_two], stamp, self.v_ego, yaw_rate,
+          self.radar_state_valid and self.ready, enabled=tracker_enabled,
+          future_enabled=toggles[FUTURE_KEY], responsive_enabled=toggles[RESPONSIVE_KEY],
+          association_yaw_rate=self._association_yaw_rate(sm, stamp))
+      # The tracker already derives vision lead speed from distance; never stack both estimators.
+      distance_velocity_enabled = self._distance_velocity_enabled and not tracker_enabled
+      self.radar_state.leadOne = apply_distance_lead_velocity(
+        distance_velocity_enabled, self.distance_lead_velocity[0], lead_one, self.v_ego
+      )
+      self.radar_state.leadTwo = apply_distance_lead_velocity(
+        distance_velocity_enabled, self.distance_lead_velocity[1], lead_two, self.v_ego
+      )
+    elif self.lead_pipeline.was_enabled:
+      self.lead_pipeline.reset()
     if self.far_lead is not None:
       self.far_lead.update(sm, self.tracks, self.radar_state, self.radar_state_valid, _clock_pair(), RADAR_TO_CAMERA)
     if self.adjacent_enabled:
@@ -543,7 +615,9 @@ def main() -> None:
   cloudlog.info("radard got CarParams")
 
   # *** setup messaging
-  sm = messaging.SubMaster(['modelV2', 'carState', 'radarTracks'], poll='modelV2')
+  optional_motion = ['deviceMotion', 'extrinsicsCalibration']
+  sm = messaging.SubMaster(['modelV2', 'carState', 'radarTracks', *optional_motion], poll='modelV2',
+                           ignore_alive=optional_motion, ignore_avg_freq=optional_motion, ignore_valid=optional_motion)
   adjacent_enabled = feature_enabled(params, CP, 'conditional', os.environ) and 'REPLAY' not in os.environ
   pm = messaging.PubMaster(['radarState', 'starpilotRadarState'] if adjacent_enabled else ['radarState'])
 
@@ -554,7 +628,8 @@ def main() -> None:
   RD = RadarD(CP.radarDelay, far_lead_scale=far_lead_selected(params, CP), adjacent_enabled=adjacent_enabled, radar_available=not CP.radarUnavailable,
               honda_bosch_a_radar=honda_bosch_a, use_voacc=voacc_selected(params, CP),
               path_aware_low_speed=corolla_eligible(CP), ford_raw_radar=CP.brand == "ford" and raw_radar_enabled(CP),
-              ford_raw_lead=CP.brand == "ford" and raw_radar_lead_enabled(CP), tesla_preap_radar=is_preap_radar(CP))
+              ford_raw_lead=CP.brand == "ford" and raw_radar_lead_enabled(CP), tesla_preap_radar=is_preap_radar(CP),
+              params=params, longitudinal_enabled=bool(CP.openpilotLongitudinalControl))
   set_core_affinity([3, 5])
 
   while 1:

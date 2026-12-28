@@ -25,6 +25,11 @@ class DesireHelper:
     self.prev_steering_pressed = False
     self.steering_pressed = False
     self.lane_change_performed = False
+    # LaneChangeFreshSignal watches the blinker and lateral edges even while
+    # lateral control is inactive. Hazards and a signal already on at engagement
+    # must not look like a new request.
+    self.prev_fresh_blinker = False
+    self.prev_fresh_lateral = False
     self.desire = log.Desire.none
     self.pre_lane_change_timer = 0.0
     self.width_dip_used = False
@@ -74,10 +79,11 @@ class DesireHelper:
     return not (cs.rightBlindspot or cs.leftBlinker) and (right or not confirmed)
 
   def update(self, carstate, lateral_active, lane_change_prob, *, auto_evidence=False, engaged=False, navigation_turn=False,
-             route_turn=False, nav_request=0, now_ns=0, turn_signal=False, width_dip=False):
+             route_turn=False, nav_request=0, now_ns=0, turn_signal=False, width_dip=False, fresh_signal=False):
     v_ego = carstate.vEgo
     starting = self.lane_change_state == LaneChangeState.laneChangeStarting
     one_blinker = carstate.leftBlinker != carstate.rightBlinker
+    blinker_on = bool(carstate.leftBlinker or carstate.rightBlinker)
     if not carstate.leftBlinker and not carstate.rightBlinker:
       self.lane_change_performed = False
       self.retried = False
@@ -120,7 +126,11 @@ class DesireHelper:
         self.lane_change_state = LaneChangeState.off
         self.lane_change_direction = LaneChangeDirection.none
         self.pre_lane_change_timer = 0.0
-      if (self.lane_change_state == LaneChangeState.off and one_blinker and not self.prev_one_blinker and
+      # Fresh-signal mode replaces only the off-to-on edge. The saved one-per-signal
+      # policy, navigation, blind spots and automatic lane changes keep their own gates.
+      signal_edge = ((one_blinker and not self.prev_fresh_blinker and self.prev_fresh_lateral)
+                     if fresh_signal else (one_blinker and not self.prev_one_blinker))
+      if (self.lane_change_state == LaneChangeState.off and signal_edge and
           not below_lane_change_speed and (route_turn or not navigation_turn) and not (self.policy.one_per_signal and self.lane_change_performed)):
         self.lane_change_state = LaneChangeState.preLaneChange
         self.lane_change_timer = 0.0
@@ -129,6 +139,13 @@ class DesireHelper:
         self.lane_change_direction = signal_direction
         self.evidence_gap = math.inf
         self.auto_status = self.status(carstate, signal_direction, automatic, engaged, auto_evidence)
+
+      elif (self.lane_change_state == LaneChangeState.preLaneChange and fresh_signal and one_blinker and not nav and
+            self.get_lane_change_direction(carstate) != self.lane_change_direction):
+        self.lane_change_state = LaneChangeState.off
+        self.lane_change_direction = LaneChangeDirection.none
+        self.lane_change_timer = 0.0
+        self.pre_lane_change_timer = 0.0
 
       elif self.lane_change_state == LaneChangeState.preLaneChange:
         # Update lane change direction
@@ -180,7 +197,9 @@ class DesireHelper:
             if not self.retried:
               self.retried = True
               self.lane_change_performed = False
-          if one_blinker and not route_turn and not (self.policy.one_per_signal and self.lane_change_performed):
+          # A fresh signal is consumed by the maneuver. Holding it, or flipping it
+          # during the maneuver, does not arm another change.
+          if one_blinker and not fresh_signal and not route_turn and not (self.policy.one_per_signal and self.lane_change_performed):
             self.lane_change_state = LaneChangeState.preLaneChange
             self.lane_change_direction = self.get_lane_change_direction(carstate)
             self.evidence_gap = math.inf
@@ -193,6 +212,8 @@ class DesireHelper:
     if self.lane_change_state == LaneChangeState.off:
       self.nav_direction = 0
     self.prev_one_blinker = (carstate.leftBlinker != carstate.rightBlinker) and lateral_active
+    self.prev_fresh_blinker = blinker_on
+    self.prev_fresh_lateral = bool(lateral_active)
 
     self.desire = log.Desire.none
     if self.lane_change_state == LaneChangeState.laneChangeStarting:
