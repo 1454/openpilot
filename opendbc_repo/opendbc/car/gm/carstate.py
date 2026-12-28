@@ -460,6 +460,11 @@ class CarState(CarStateBase):
       ret.brakePressed = pedal_position >= 6
     elif self.CP.networkLocation == NetworkLocation.fwdCamera and not source_be_brake:
       ret.brakePressed = pt_cp.vl["ECMEngineStatus"]["BrakePressed"] != 0
+      if is_ordinary_camera_profile(self.CP, longitudinal=self.CP.openpilotLongitudinalControl):
+        # Panda revokes controls at pedal position 8, up to a few hundred ms before the ECM switch
+        # moves. Read the same pedal so a brake press is a normal cancel, not a controls mismatch.
+        pedal = pt_cp.vl_all["EBCMBrakePedalPosition"]["BrakePedalPosition"] or [pt_cp.vl["EBCMBrakePedalPosition"]["BrakePedalPosition"]]
+        ret.brakePressed |= max(pedal) >= 8
     else:
       # Some Volt 2016-17 have loose brake pedal push rod retainers which causes the ECM to believe
       # that the brake is being intermittently pressed without user interaction.
