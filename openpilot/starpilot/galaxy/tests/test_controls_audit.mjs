@@ -8,7 +8,7 @@ const { CONTROL_CATEGORIES, SETTINGS_SECTIONS, SettingsPage, controlToolsForCate
 const catalog = JSON.parse(readFileSync(new URL('../web/data/catalog.json', import.meta.url))).tools
 const category = id => CONTROL_CATEGORIES.find(item => item.id === id)
 const paths = CONTROL_CATEGORIES.flatMap(item => item.tools)
-assert.equal(CONTROL_CATEGORIES.length, 12)
+assert.equal(CONTROL_CATEGORIES.length, 11)
 assert.equal(new Set(paths).size, paths.length, 'Each tool has one Controls location')
 const cameraGroups = SettingsPage.computed.controlGroups.call({
   controlCategory: category('cameras'), advancedMode: false,

@@ -254,7 +254,7 @@ export const GalaxySettingRow = {
   },
   beforeUnmount() { this.clearHoldTimer() },
   template: `
-    <div class="gx-row" :data-setting="row.id || row.key || undefined" :class="{ disabled: dimmed, 'gx-row--alpha': lockKind, 'gx-row--alpha-set': lockKind && !dimmed, 'gx-row--stack': control === 'slider', 'is-fine-scrubbing': isFineScrubbing, 'gx-row--heading': row.heading, 'gx-row--group-link': control === 'group' }" :role="row.heading ? 'heading' : undefined" :aria-level="row.heading ? 3 : undefined" :inert="busy || updating" :aria-busy="busy || updating || undefined">
+    <div class="gx-row" :data-setting="row.id || row.key || undefined" :class="{ disabled: dimmed, 'gx-row--alpha': lockKind, 'gx-row--alpha-set': lockKind && !dimmed, 'gx-row--stack': control === 'slider', 'is-fine-scrubbing': isFineScrubbing, 'gx-row--heading': row.heading, 'gx-row--nested': row.nested, 'gx-row--waiting': row.waiting, 'gx-row--group-link': control === 'group' }" :style="row.nested ? { '--nest': row.nested } : undefined" :role="row.heading ? 'heading' : undefined" :aria-level="row.heading ? 3 : undefined" :inert="busy || updating" :aria-busy="busy || updating || undefined">
       <button v-if="lockKind && dimmed" type="button" class="gx-alpha-cover" :aria-label="row.label + ': ' + lockText + '. Show why'" aria-haspopup="dialog" @click="showAlphaWhy($event.currentTarget, false, lockKind)"></button>
       <div class="gx-row__info">
         <span class="gx-row__label" :class="{ 'gx-row__label--alpha': lockKind }"><span>{{ row.label }}</span> <span v-if="row.level === 'advanced'" class="gx-setting-level" role="img" aria-label="Advanced control" title="Advanced control"></span><button v-if="lockKind && !dimmed" type="button" class="gx-alpha-lock gx-alpha-lock--button" :aria-label="lockText + ': show why'" aria-haspopup="dialog" @click="showAlphaWhy($event.currentTarget, false, lockKind)"><i class="bi bi-lock-fill" aria-hidden="true"></i></button><i v-else-if="lockKind" class="bi bi-lock-fill gx-alpha-lock" aria-hidden="true"></i>
@@ -262,6 +262,7 @@ export const GalaxySettingRow = {
             class="gx-btn gx-btn--text gx-btn--sm gx-setting-default" :disabled="dimmed || !row.resetAvailable"
             :aria-label="'Reset ' + row.label + ' to default'" :title="'Default: ' + presentedRow.defaultValue"
             @click="$emit('reset-default', index)"><i class="bi bi-arrow-counterclockwise" aria-hidden="true"></i>Reset</button><span class="gx-row__value">{{ displayValue }}</span></span></span>
+        <span v-if="row.notice" class="gx-row__notice">{{ row.notice }}</span>
         <template v-if="briefReason && !row.heading"><span class="gx-row__desc">{{ briefReason.first }}</span><details class="gx-row__more gx-disclosure"><summary>More</summary><p>{{ briefReason.rest }}</p></details></template>
         <span v-else-if="presentedRow.reason && !row.heading && !compact" class="gx-row__desc"
           :class="{ 'gx-row__desc--paragraphs': row.id === 'AlphaLongitudinalEnabled' }">{{ ' ' + presentedRow.reason.replace('https://firestar.link/discord', '') }}</span>

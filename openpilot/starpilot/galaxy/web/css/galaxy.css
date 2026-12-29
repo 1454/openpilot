@@ -5249,3 +5249,12 @@
     .zg-copy small,.zg-description { font-size:.8rem; }
   }
 }
+
+/* A setting shown under the one it needs, and one that is waiting for it. */
+.gx-row.gx-row--nested { position: relative; margin-inline-start: calc(var(--nest, 1) * var(--sp-6, 24px)); }
+.gx-row.gx-row--nested::before {
+  content: ""; position: absolute; inset-block: 0 50%; inset-inline-start: -10px; width: 12px;
+  border-inline-start: 2px solid var(--outline); border-block-end: 2px solid var(--outline); border-end-start-radius: 8px;
+}
+.gx-row--waiting .gx-row__label, .gx-row--waiting .gx-row__desc, .gx-row--waiting .gx-switch { opacity: .5; }
+.gx-row__notice { display: block; font-weight: 600; }
