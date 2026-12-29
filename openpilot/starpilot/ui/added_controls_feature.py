@@ -28,6 +28,7 @@ TOGGLE_KEYS = (
   "E2ESlowingAcceptedSpeed",
   "LaneChangeFreshSignal",
   "RoadEdgeLaneAssist",
+  "HighwaySpeedLimitLockout",
   "SierraLateral",
   "Gm1500Tune",
 )
@@ -308,6 +309,14 @@ class AddedControlsFeature:
         False,
         allowed,
         "Use a qualified road edge as a lane line and keep the learned lane width through brief confidence dips.",
+      ),
+      self._bool_row(
+        "HighwaySpeedLimitLockout",
+        "Highway Speed Limit Lockout",
+        True,
+        allowed,
+        ("At 65 or higher, a camera limit of 45 or lower waits for your OK. Tap + to accept or - to refuse. "
+         "It lets go when you brake or cancel at 45 mph or less."),
       ),
       self._bool_row(
         "SierraLateral",

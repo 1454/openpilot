@@ -236,6 +236,8 @@ DESCRIPTIONS = {
   'E2ESlowingAcceptedSpeed': 'Also start that assist when the accepted lead speed is under 55 km/h, not only the model speed. Requires E2E slowing assist.',
   'LaneChangeFreshSignal': 'Require the turn signal to turn off and on again before another lane change. A signal already on at engagement does not start one.',
   'RoadEdgeLaneAssist': 'Use a qualified road edge as a lane line and keep the learned lane width through brief confidence dips.',
+  'HighwaySpeedLimitLockout': ('Keeps a limit of 65 or higher when the camera reads 45 or lower, until you accept it. '
+                               'It lets go when you brake or cancel at 45 mph or less. Map and dashboard limits are not held.'),
   'SierraLateral': 'Selects the batmobile lateral parameter set on Silverado and Sierra and raises the high-speed steering limit.',
   'GasTireRadius': 'Sets the wheel radius used in the GM gas torque calculation.',
   'CenterToFrontRatio': 'Sets the front-axle-to-center-of-gravity fraction of wheelbase used by the vehicle steering model.',

@@ -67,6 +67,7 @@
   "HideLeadMarker",
   "HidePersonalityAlerts",
   "HighwaySmoothingLevel",
+  "HighwaySpeedLimitLockout",
   "IgnoreIgnitionLine",
   "IsMetric",
   "IsRhdDetected",

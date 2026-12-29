@@ -5,6 +5,7 @@ from opendbc.car.structs import car
 from openpilot.cereal.services import SERVICE_LIST
 from openpilot.selfdrive.car.cruise import SlcPendingConfirmation, SlcWheelContext, VCruiseHelper, V_CRUISE_MIN, V_CRUISE_MAX
 from openpilot.starpilot.speed_limits.acceptance import CONFIRMATION_NS, number
+from openpilot.starpilot.speed_limits.highway_lockout import REASON as HIGHWAY_LOCKOUT, wheel_guarded
 from openpilot.starpilot.speed_limits.selection import Source
 from openpilot.starpilot.speed_limits.speed_domain import set_above_limit
 
@@ -153,6 +154,9 @@ def engagement_target(sm, observation, producer_session: str, now_ns: int, *, af
   state = current if current is not None else _state(sm, now_ns)
   if state is None or int(state.frameMonoTime) <= after_ns:
     return None, None
+  if str(state.reason) == HIGHWAY_LOCKOUT:
+    # A held camera reading starts SET at the driver's own speed: neither the low sign nor the highway limit.
+    return None, None
   # During lateral-only driving an automatic map update can still be waiting for LONG.
   # Match a fresh SET to that exact presentation, never to a preview or a confirmation.
   if (current is not None and current.source == 'map' and not current.upcomingBoundaryId and
@@ -185,7 +189,7 @@ def pending_confirmation(sm, now_ns: int, *, long_active: bool,
     return None
   state = _state(sm, now_ns)
   if (state is None or int(state.frameMonoTime) <= after_ns or not state.hasPending or state.automaticAdoptionPending or
-      int(state.decisionId) <= 0 or int(state.presentationId) <= 0):
+      int(state.decisionId) <= 0 or int(state.presentationId) <= 0 or wheel_guarded(state, now_ns)):
     return None
   started = int(state.pendingSinceMonoTime)
   # Use the published prompt and its frame time so a late press cannot change SET.

@@ -25,6 +25,7 @@ PEDAL_OVERRIDE_KEY = 'SLCOverrideMode'
 PEDAL_OVERRIDE_CHOICES = ('Resume the adjusted limit', 'Hold the speed you reached', 'Use your SET speed')
 PEDAL_OVERRIDE_BYTES = (b'0', b'1', b'2')
 WHEEL_OVERRIDE_KEY = 'SLCWheelOverride'
+HIGHWAY_LOCKOUT_KEY = 'HighwaySpeedLimitLockout'
 VISION_MINIMUM_KEY = 'SLCVisionMinimumMPH'
 VISION_MINIMUM_MPH = (0, *range(5, 31))
 VISION_MINIMUM_BYTES = tuple(str(mph).encode() for mph in VISION_MINIMUM_MPH)
@@ -50,6 +51,7 @@ class Settings:
   advance_lower_seconds: int = 0
   pedal_override: PedalOverride = PedalOverride.OFF
   wheel_override: bool = False
+  highway_lockout: bool = True
   # Tesla set-speed rule: SLC writes SET on this car (Comma can set speed on Tesla dashboard is on). The planner host
   # reads the switch; nothing saved under SLC's own keys sets it.
   set_speed_rule: bool = False
@@ -108,6 +110,7 @@ def parse(values: Mapping[str, object]) -> Settings:
     return Settings(control, display, sel.SelectionPolicy(mode, slots, False), policy, offsets,
                     requested=control, advance_higher_seconds=higher, advance_lower_seconds=lower,
                     pedal_override=PedalOverride(pedal_override), wheel_override=values.get(WHEEL_OVERRIDE_KEY) is True,
+                    highway_lockout=values.get(HIGHWAY_LOCKOUT_KEY) is not False,
                     vision_minimum_mps=vision_minimum * od.MPH_TO_MPS)
   except (ValueError, OverflowError) as error:
     return _disabled(str(error))
@@ -118,7 +121,8 @@ SAVED_KEYS = ("SpeedLimitController", "ShowSpeedLimits", "IsMetric", *SOURCE_PRI
 
 
 def read_params(params) -> Settings:
-  values = {WHEEL_OVERRIDE_KEY: read_saved(params, WHEEL_OVERRIDE_KEY, 1) == (b'1', True)}
+  values = {WHEEL_OVERRIDE_KEY: read_saved(params, WHEEL_OVERRIDE_KEY, 1) == (b'1', True),
+            HIGHWAY_LOCKOUT_KEY: read_saved(params, HIGHWAY_LOCKOUT_KEY, 1) != (b'0', True)}
   raw_minimum, readable_minimum = read_saved(params, VISION_MINIMUM_KEY, 2)
   if readable_minimum and raw_minimum in VISION_MINIMUM_BYTES:
     values[VISION_MINIMUM_KEY] = int(raw_minimum)
