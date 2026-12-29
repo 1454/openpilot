@@ -67,8 +67,34 @@ class TestCompactSettingsNavigation(unittest.TestCase):
 
   def test_compact_main_menu_includes_shared_driving_controls(self):
     self.assertEqual([label.lower() for _, label, _, _, _ in COMPACT_MENU],
-                     ["toggles", "network", "bluetooth", "force drive state", "vehicle", "device", "software",
+                     ["added controls", "toggles", "network", "bluetooth", "force drive state", "vehicle", "device", "software",
                       "driving model", "driving controls", "visuals", "galaxy", "pair to connect", "developer"])
+
+  def test_compact_added_controls_is_first_on_the_main_menu(self):
+    from openpilot.starpilot.ui.feature_settings_state import FeaturePage
+    from openpilot.starpilot.ui.runtime_app import StarMiciMainLayout
+    from openpilot.starpilot.ui.runtime_app import StarCompactSettings
+    from openpilot.starpilot.ui.settings_state import DestinationAvailability
+    from openpilot.starpilot.ui.umbra.settings import GROUPS, install
+    from openpilot.system.ui.lib.application import MousePos
+
+    install()
+    added = DestinationAvailability(Destination.ADDED_CONTROLS, available=True, reason="")
+    snapshot = NS(settings=SettingsState(availability=(added,)))
+    session = Mock()
+    session.snapshot.return_value = session._settings_press_snapshot.return_value = snapshot
+    session._settings_gesture_snapshot.return_value = snapshot
+    page = StarCompactSettings(session)
+    page.set_rect(rl.Rectangle(0, 0, 536, 240))
+    self.assertEqual(GROUPS['Settings'][0], 'Added Controls')
+    page._handle_mouse_press(MousePos(45, 75))
+    page._handle_mouse_release(MousePos(45, 75))
+    self.assertEqual(session._emit.call_args.args[0].action.destination, added)
+    layout = StarMiciMainLayout.__new__(StarMiciMainLayout)
+    layout.star = Mock()
+    with patch('openpilot.starpilot.ui.feature_settings_compact.FeatureSettingsCompact') as editor:
+      layout._open_compact_destination(Destination.ADDED_CONTROLS)
+    editor.return_value.open.assert_called_once_with(FeaturePage.ADDED)
 
   def test_compact_driving_controls_opens_the_shared_feature_editor(self):
     from openpilot.starpilot.ui.runtime_app import StarMiciMainLayout

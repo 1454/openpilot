@@ -191,7 +191,7 @@ class TestSettingsActions(unittest.TestCase):
     requests = []
     state = SettingsState()
     handler = SettingsInput(Profile.COMPACT, requests.append)
-    for point, destination in (((200, 100), Destination.TOGGLES), ((500, 100), Destination.NETWORK)):
+    for point, destination in (((200, 100), Destination.ADDED_CONTROLS), ((500, 100), Destination.TOGGLES)):
       handler.press(*point, state)
       handler.release(*point, state)
       self.assertEqual(requests[-1].destination, state.destination(destination))

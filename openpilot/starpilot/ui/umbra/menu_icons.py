@@ -42,6 +42,7 @@ SHAPES = {
   'grid': '2,3 10,3 10,11 2,11 2,3;14,3 22,3 22,11 14,11 14,3;2,15 10,15 10,22 2,22 2,15;14,15 22,15 22,22 14,22 14,15',
 }
 RULES = [
+  ('added controls', 'sliders'),
   ('ssh|password', 'key'),
   ('pair|connect|tether', 'pair'),
   ('bluetooth', 'bluetooth'),

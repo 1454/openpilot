@@ -52,6 +52,8 @@ const controlCategory = ({ cards = [], groups = cards.map(card => card.group).fi
 // Installed modules open this editor directly. ZeroG owns its menu entry.
 const MODULE_SETTINGS = controlCategory({ id: "zerog", label: "ZeroG", icon: "bi-layers" })
 export const CONTROL_CATEGORIES = Object.freeze([
+  // Its one page opens straight from the menu, in Simple and Advanced.
+  { id: "added", label: "Added Controls", icon: "bi-sliders", groups: ["added"], landing: "added" },
   { id: "driving", label: "Driving", icon: "bi-car-front", cards: [
     { id: "lateral", group: "lateral" },
     { id: "longitudinal", group: "longitudinal", items: ["/driving/longitudinal-curves"] },
@@ -81,6 +83,8 @@ export const CONTROL_CATEGORIES = Object.freeze([
     { id: "logs", label: "Logs & Help", icon: "bi-life-preserver", items: ["/logs/help", "/logs/troubleshoot", "/logs/monitor", "/logs/crashes", "/logs/tmux"] },
   ] },
 ].map(controlCategory))
+const DEFAULT_CATEGORY = CONTROL_CATEGORIES.find(category => category.id === "driving")
+const landingPage = category => category?.landing || "hub"
 const EXTRA_TOOLS = {
   "/driving/longitudinal-curves": ["Longitudinal Curves", "Edit speed and following curves", "bi-graph-up"],
   "/tuning/plots": ["Live Plots", "View live driving data", "bi-graph-up"],
@@ -531,7 +535,7 @@ export const SettingsPage = {
     },
     controlCategory() {
       if (this.initialSection === "zerog" && this.state.category === "zerog") return MODULE_SETTINGS
-      return CONTROL_CATEGORIES.find(category => category.id === this.state.category) || CONTROL_CATEGORIES[0]
+      return CONTROL_CATEGORIES.find(category => category.id === this.state.category) || DEFAULT_CATEGORY
     },
     controlGroups() {
       const rows = this.state.data?.rows || []
@@ -728,7 +732,7 @@ export const SettingsPage = {
   async mounted() {
     if (this.mode !== "local") return
     if (this.initialSection && CONTROL_CATEGORIES.some(item => item.id === this.initialSection)) saveControlPreference("gx-controls-category", this.initialSection)
-    await this.feed.start(this.restoredPage || this.initialPage)
+    await this.feed.start(this.restoredPage || (this.initialPage === "hub" ? landingPage(this.controlCategory) : this.initialPage))
     await nextTick()
     if (this.feed.active && this.navigation.scroll) window.scrollTo(this.navigation.scroll.x, this.navigation.scroll.y)
   },
@@ -756,7 +760,7 @@ export const SettingsPage = {
       saveControlPreference("gx-controls-category", category.id)
       this.state.section = category.id === "vehicle" ? "vehicle" : (category.groups[0] || "lateral")
       this.state.parents = []
-      if (this.state.data?.page !== "hub") this.feed.load("hub")
+      if (this.state.data?.page !== landingPage(category)) this.feed.load(landingPage(category))
     },
     sectionOpen(id) { return this.expandedControlSection === id },
     toggleControlSection(id) {

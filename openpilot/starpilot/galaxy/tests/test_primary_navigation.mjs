@@ -17,7 +17,7 @@ assert.match(app, /<ControlsCategorySelector[^\n]*:selected="mobileCategoryId\(b
 assert.match(app, /if \(category\.path\) this\.go\(category\.path\)\s+else if \(categoryBar\.page\) categoryBar\.page\.select\(category\)\s+else this\.go\("\/controls\/category\/" \+ category\.id\)/, 'the wheel opens primary destinations or switches settings categories')
 assert.match(app, /\["\/system", "\/navigation", "\/recordings", "\/zerog"\]/, 'Updates, Navigation, Routes and ZeroG lead the bottom bar')
 assert.match(app, /mobileCategoryId = id => id === "navigation" \|\| id === "zerog" \? "destination:\/" \+ id : id/, 'both nested pages highlight their primary destination')
-assert.match(app, /MOBILE_CATEGORIES = \[\.\.\.MOBILE_DESTINATIONS, \.\.\.CONTROL_CATEGORIES\.filter\(category => category\.id !== "navigation"\)\]/, 'the bottom bar lists Navigation once')
+assert.match(app, /MOBILE_CATEGORIES = \[CONTROL_CATEGORIES\[0\], \.\.\.MOBILE_DESTINATIONS, \.\.\.CONTROL_CATEGORIES\.slice\(1\)\.filter\(category => category\.id !== "navigation"\)\]/, 'the bottom bar starts with Added Controls and lists Navigation once')
 assert.match(css, /@media \(max-width: 767px\)\s*\{\s*\.gx-appbar \.gx-appbar__menu \{ display: none; \}/, 'mobile uses the bottom bar')
 assert.match(css, /@media \(min-width: 768px\)\s*\{\s*\.gx-back-btn \{ display: none; \}\s*\.gx-bottom-bar \{ display: none; \}/, 'desktop uses the menu')
 assert.match(css, /\.gx-bars-hidden \.gx-bottom-bar \{/)

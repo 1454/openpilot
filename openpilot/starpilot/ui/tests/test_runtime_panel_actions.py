@@ -303,7 +303,7 @@ class TestRuntimePanelActions(unittest.TestCase):
         session.feature_scroll = 5
         root = session.snapshot(ShellMode.SETTINGS)
         self.assertTrue(root.settings.destination(Destination.VEHICLE).available)
-        x, y, width, height = tile_rects(root.settings)[5]
+        x, y, width, height = tile_rects(root.settings)[6]
         self._settings_tap(session, x + width / 2, y + height / 2)
         shown = session.snapshot(ShellMode.SETTINGS)
         self.assertEqual(shown.selected, Destination.DRIVING_CONTROLS)
@@ -322,7 +322,7 @@ class TestRuntimePanelActions(unittest.TestCase):
 
         # Reopening through Driving Controls must reset the entry page.
         root = session.snapshot(ShellMode.SETTINGS)
-        x, y, width, height = tile_rects(root.settings)[2]
+        x, y, width, height = tile_rects(root.settings)[3]
         self._settings_tap(session, x + width / 2, y + height / 2)
         hub = session.snapshot(ShellMode.SETTINGS).features
         self.assertEqual(hub.page, FeaturePage.HUB)
@@ -340,6 +340,29 @@ class TestRuntimePanelActions(unittest.TestCase):
         session._on_home = Mock()
         self._settings_tap(session, 70, 50)
         session._on_home.assert_called_once_with()
+
+  def test_added_controls_tile_opens_every_setting_and_returns_from_driving_modes(self):
+    from openpilot.starpilot.ui.added_controls_feature import ADDED_KEYS
+
+    for sidebar_expanded in (True, False):
+      with self.subTest(sidebar_expanded=sidebar_expanded):
+        session = self._vehicle_session(sidebar_expanded)
+        root = session.snapshot(ShellMode.SETTINGS)
+        self.assertTrue(root.settings.destination(Destination.ADDED_CONTROLS).available)
+        x, y, width, height = tile_rects(root.settings)[0]
+        self._settings_tap(session, x + width / 2, y + height / 2)
+        shown = session.snapshot(ShellMode.SETTINGS).features
+        self.assertEqual((session.selected, shown.page, shown.title, shown.parent_title),
+                         (Destination.DRIVING_CONTROLS, FeaturePage.ADDED, "Added Controls", "StarPilot"))
+        self.assertEqual(shown.rows[0].page, FeaturePage.CONDITIONAL)
+        self.assertEqual({row.key for row in shown.rows} & ADDED_KEYS, ADDED_KEYS)
+        session._feature_ui(FeatureUiAction("open", shown.rows[0]))
+        modes = session.snapshot(ShellMode.SETTINGS).features
+        self.assertEqual((modes.page, modes.parent_title), (FeaturePage.CONDITIONAL, "Added Controls"))
+        session._feature_ui(FeatureUiAction("back"))
+        self.assertEqual(session.snapshot(ShellMode.SETTINGS).features.page, FeaturePage.ADDED)
+        session._feature_ui(FeatureUiAction("back"))
+        self.assertEqual(session.selected, Destination.STAR)
 
   def test_large_vehicle_control_uses_confirmation_and_cancels_after_leaving(self):
     from openpilot.system.ui.widgets import DialogResult

@@ -16,9 +16,9 @@ for (const path of ['/controls/category/visual', '/networks', '/settings/recover
 assert.equal(destinationFor('/recordings/2026-12-20--10-00-00', destinations).path, '/recordings')
 assert.equal(destinationFor('/', destinations), null, 'Home is never counted')
 
-// A fresh browser starts with three pins; unpinning them all falls back to first-run picks.
+// A fresh browser starts with four pins; unpinning them all falls back to first-run picks.
 const day = 24 * 3600 * 1000, now = 100 * day
-assert.deepEqual(homeShortcuts({ destinations, pins: shortcuts.pins, now }).items.slice(0, 3).map(item => item.short), ['Updates', 'Navigation', 'Routes'])
+assert.deepEqual(homeShortcuts({ destinations, pins: shortcuts.pins, now }).items.slice(0, 4).map(item => item.short), ['Added Controls', 'Updates', 'Navigation', 'Routes'])
 const fresh = homeShortcuts({ destinations, now })
 assert.equal(fresh.pinned, false)
 assert.ok(fresh.items.length > 0 && fresh.items.every(item => !['/', '/settings'].includes(item.path)))

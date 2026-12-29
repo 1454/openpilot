@@ -559,7 +559,7 @@ class AppearanceSettingsTests(unittest.TestCase):
   def test_large_tile_press_and_compact_visuals_refresh(self):
     emitted = []
     settings = SettingsState()
-    x, y, width, height = tile_rects(settings)[4]
+    x, y, width, height = tile_rects(settings)[5]
     touch = SettingsInput(Profile.LARGE, emitted.append)
     touch.press(x + width / 2, y + height / 2, settings)
     touch.release(x + width / 2, y + height / 2, settings)

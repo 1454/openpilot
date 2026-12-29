@@ -28,8 +28,8 @@ class SettingsView:
     if self.fonts.profile == Profile.LARGE:
       if getattr(getattr(rl, "cpu", None), "software", False):
         for expanded in (False, True):
-          _, _, width, height = tile_rects(SettingsState(sidebar_expanded=expanded))[0]
-          self.assets.prepare_tile(width, height)
+          for _, _, width, height in tile_rects(SettingsState(sidebar_expanded=expanded)):
+            self.assets.prepare_tile(width, height)
         self._cached_tiles = True
       for _, _, icon in TILES:
         self.assets.prepare_icon(icon, ICON_SCALE, ICON_COLOR)

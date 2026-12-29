@@ -310,12 +310,14 @@ class FeatureNavigationTests(unittest.TestCase):
 
   def test_large_root_tile_geometry_and_destination(self):
     state = SettingsState()
-    self.assertEqual(tile_rects(state)[2], (1611, 112, 529, 461))
+    self.assertEqual(tile_rects(state)[0], (520, 112, 1620, 216))
+    self.assertEqual(tile_rects(state)[3], (1611, 344, 529, 345))
     actions = []
     controller = SettingsInput(Profile.LARGE, actions.append)
-    controller.press(1800, 300, state)
-    controller.release(1800, 300, state)
-    self.assertEqual(actions[0].destination.destination, Destination.DRIVING_CONTROLS)
+    for y in (200, 500):
+      controller.press(1800, y, state)
+      controller.release(1800, y, state)
+    self.assertEqual([action.destination.destination for action in actions], [Destination.ADDED_CONTROLS, Destination.DRIVING_CONTROLS])
 
   def test_press_release_cancels_on_drag_or_changed_source(self):
     actions = []

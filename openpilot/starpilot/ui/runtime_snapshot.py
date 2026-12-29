@@ -1146,7 +1146,7 @@ class RuntimeSnapshotAdapter:
                      jetlink=jetlink)
 
     settings_pages = (Destination.STAR, Destination.DEVICE, Destination.NETWORK, Destination.SOFTWARE, Destination.TOGGLES,
-                      Destination.DRIVING_CONTROLS, Destination.SOUNDS, Destination.APPEARANCE,
+                      Destination.DRIVING_CONTROLS, Destination.ADDED_CONTROLS, Destination.SOUNDS, Destination.APPEARANCE,
                       Destination.SYSTEM, Destination.DRIVING_MODEL, Destination.BLUETOOTH, Destination.DEVELOPER, Destination.VEHICLE)
     availability = tuple(DestinationAvailability(item, item in settings_pages,
                           "Manage network connections" if item == Destination.NETWORK else
