@@ -54,8 +54,9 @@ def configure_controller(CI, params):
       controller.long_pitch_input = GradeCompensationPreference(params)
   from opendbc.car.gm.truck_longitudinal import truck_tuning_supported
   if controller is not None and truck_tuning_supported(cp):
-    from openpilot.starpilot.car.gm.tune_preferences import TruckTuningPreference
+    from openpilot.starpilot.car.gm.tune_preferences import CoastToLeadPreference, TruckTuningPreference
     controller.truck_tuning_input = TruckTuningPreference(cp, params)
+    controller.engine_first_input = CoastToLeadPreference(params)
   from opendbc.car.gm.long_tune import tune_options
   if controller is not None and 1 in tune_options(cp):
     from openpilot.starpilot.car.gm.tune_preferences import AccTunePreference

@@ -145,6 +145,29 @@ class Gm1500TunePreference:
     return self.enabled
 
 
+class CoastToLeadPreference:
+  """Card-side copy of the Coast to Lead switch: light slowing uses the engine first. Unread or SafeMode is off."""
+
+  def __init__(self, params):
+    self.params = params
+    self.read_ns = 0
+    self.enabled = False
+
+  def update(self, now_ns):
+    if type(now_ns) is not int or now_ns <= 0 or self.params is None:
+      self.enabled = False
+    elif now_ns < self.read_ns:
+      self.read_ns, self.enabled = 0, False
+    elif self.read_ns == 0 or now_ns - self.read_ns >= 1_000_000_000:
+      self.read_ns = now_ns
+      try:
+        safe, safe_readable = read_saved(self.params, "SafeMode", 8)
+        self.enabled = read_saved(self.params, "CoastToLead", 8) == (b"1", True) and safe_readable and safe in (None, b"0")
+      except (OSError, RuntimeError, TypeError, ValueError):
+        self.enabled = False
+    return self.enabled
+
+
 class GasModelPreference:
   """Worker-side live gas torque and grade model overrides; 0 or SafeMode keeps stock."""
 

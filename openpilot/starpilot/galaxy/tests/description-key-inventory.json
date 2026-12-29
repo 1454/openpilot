@@ -21,6 +21,7 @@
   "CameraView",
   "CenterToFrontRatio",
   "CoastDownhills",
+  "CoastToLead",
   "ConvergeToSetSpeed",
   "CurveSpeedController",
   "CurveSpeedControllerNoLead",

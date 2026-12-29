@@ -238,6 +238,9 @@ DESCRIPTIONS = {
   'RoadEdgeLaneAssist': 'Use a qualified road edge as a lane line and keep the learned lane width through brief confidence dips.',
   'HighwaySpeedLimitLockout': ('Keeps a limit of 65 or higher when the camera reads 45 or lower, until you accept it. '
                                'It lets go when you brake or cancel at 45 mph or less. Map and dashboard limits are not held.'),
+  'CoastToLead': ('Lifts off the gas early behind a slower car, stays off it for a moment if the car drops out of view, and brakes lightly '
+                  'early when there is no room to coast. It only asks for less speed than the normal plan. On your truck, light slowing uses '
+                  'the engine before the brakes.'),
   'SierraLateral': 'Selects the batmobile lateral parameter set on Silverado and Sierra and raises the high-speed steering limit.',
   'GasTireRadius': 'Sets the wheel radius used in the GM gas torque calculation.',
   'CenterToFrontRatio': 'Sets the front-axle-to-center-of-gravity fraction of wheelbase used by the vehicle steering model.',

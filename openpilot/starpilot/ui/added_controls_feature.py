@@ -26,6 +26,7 @@ TOGGLE_KEYS = (
   "BatmobileLeadTracker",
   "LeadFutureMotion",
   "LeadResponsiveMotion",
+  "CoastToLead",
   "E2ESlowingAssist",
   "E2ESlowingAcceptedSpeed",
   "LaneChangeFreshSignal",
@@ -301,6 +302,14 @@ class AddedControlsFeature:
         False,
         allowed,
         "Add extra slowing when recent range history shows the lead is closing. Can brake more than the lead is actually slowing.",
+      ),
+      self._bool_row(
+        "CoastToLead",
+        "Coast to Lead",
+        False,
+        allowed,
+        ("Lift off the gas early behind a slower car and brake lightly only when there isn't room to coast. "
+         "Firm braking stays the same. Light slowing uses the engine before the brakes."),
       ),
       self._bool_row(
         "LaneChangeFreshSignal",
