@@ -14,6 +14,7 @@ from openpilot.common.realtime import DT_MDL
 from openpilot.selfdrive.modeld.constants import ModelConstants
 from openpilot.selfdrive.controls.lib.accel_boost import AccelBoost
 from openpilot.selfdrive.controls.lib.added_toggles import AddedToggles
+from openpilot.selfdrive.controls.lib.lead_coast import LeadCoast
 from openpilot.selfdrive.controls.lib.e2e_slowing import E2ESlowingAssist, get_model_lead_speed
 from openpilot.starpilot.longitudinal.encouragement import Encouragement
 from openpilot.selfdrive.controls.lib.longcontrol import LongCtrlState
@@ -49,6 +50,7 @@ from openpilot.starpilot.lateral.lane_change_preferences import LaneChangePolicy
 E2E_ASSIST_KEY = "E2ESlowingAssist"
 E2E_ACCEPTED_SPEED_KEY = "E2ESlowingAcceptedSpeed"
 E2E_TOGGLE_KEYS = (E2E_ASSIST_KEY, E2E_ACCEPTED_SPEED_KEY)
+LEAD_COAST_KEY = "CoastToLead"
 
 A_CRUISE_MAX_VALS = [1.6, 1.2, 0.8, 0.6]
 A_CRUISE_MAX_BP = [0., 10.0, 25., 40.]
@@ -130,8 +132,10 @@ class LongitudinalPlanner:
     self.lead_approach = LeadApproach(dt, CP.longitudinalActuatorDelay)
     self.e2e_assist = E2ESlowingAssist(dt)
     self.e2e_assist_active = False
-    # plannerd attaches Params; without it both toggles read off.
-    self.added_toggles = AddedToggles(E2E_TOGGLE_KEYS, None)
+    # plannerd attaches Params; without it these toggles read off.
+    self.added_toggles = AddedToggles((*E2E_TOGGLE_KEYS, LEAD_COAST_KEY), None)
+    self.lead_coast = LeadCoast(dt)
+    self.plan_a_target = None  # the request before Coast to Lead lowered it
 
     self.v_desired_filter = FirstOrderFilter(init_v, 2.0, self.dt)
     self.a_cruise = init_a
@@ -227,6 +231,9 @@ class LongitudinalPlanner:
       self.v_desired_filter.x = v_ego
       self.output_a_target = np.clip(sm['carState'].aEgo, ACCEL_MIN, ACCEL_MAX)
       self.a_cruise = self.output_a_target
+      self.plan_a_target = None
+    # The plan continues from its own last request, so Coast to Lead can't make its later braking gentler.
+    a_prev = self.output_a_target if self.plan_a_target is None else self.plan_a_target
 
     # Prevent divergence, smooth in current v_ego
     self.v_desired_filter.x = max(0.0, self.v_desired_filter.update(v_ego))
@@ -235,7 +242,7 @@ class LongitudinalPlanner:
     prev_accel_constraint = not (reset_state or sm['carState'].standstill)
 
     if self.CP.openpilotLongitudinalControl:
-      self.mpc.set_cur_state(self.v_desired_filter.x, self.output_a_target)
+      self.mpc.set_cur_state(self.v_desired_filter.x, a_prev)
     else:
       self.mpc.set_cur_state(v_ego, sm['carState'].aEgo)
     base_follow = self.last_profile.follow_seconds if self.last_profile is not None else get_T_FOLLOW(sm['selfdriveState'].personality)
@@ -348,9 +355,6 @@ class LongitudinalPlanner:
     if self.fcw:
       cloudlog.info("FCW triggered")
 
-    # Save starting point for next iteration
-    a_prev = self.output_a_target
-
     action_t =  self.CP.longitudinalActuatorDelay + DT_MDL
     output_a_target_mpc = get_accel_from_plan(self.v_desired_trajectory, self.a_desired_trajectory, CONTROL_N_T_IDX,
                                               action_t=action_t)
@@ -415,7 +419,7 @@ class LongitudinalPlanner:
                                      self.a_cruise, steer_angle_without_offset, self.CP, self.dt,
                                      accel_coast, self.allow_throttle, cruise_profile,
                                      base_brake_floor=global_floor, selected_acceleration_max=selected_acceleration, faster_takeoffs=faster_takeoffs,
-                                     a_target_prev=self.output_a_target)
+                                     a_target_prev=a_prev)
     cruise_should_stop = should_stop(v_ego, self.a_cruise)
 
     encouraged_model = self.encouragement.update(
@@ -519,9 +523,24 @@ class LongitudinalPlanner:
       output_a_target, self.output_should_stop = self.ford_stop_approach.sample(
         sm, now_ns=sample_now_ns, drive_id=drive_id, target=float(output_a_target),
         stopping=self.output_should_stop, accel_min=ACCEL_MIN, active=profile_eligible and not reset_state)
+    self.plan_a_target = None
+    if added[LEAD_COAST_KEY]:
+      cs = sm['carState']
+      plan_a_target = float(np.clip(output_a_target, ACCEL_MIN, accel_ceiling))
+      output_a_target = self.lead_coast.update(
+        eligible=bool(profile_eligible and not reset_state and not sm['controlsState'].forceDecel and
+                      not (coast_plan is not None and coast_plan.force_decel) and not (cs.gasPressed or cs.brakePressed or cs.standstill) and
+                      getattr(sm, 'valid', {}).get('radarState', False) is True),
+        lead=sm['radarState'].leadOne, v_ego=float(v_ego), follow_seconds=float(self.mpc.params[0, 4]), stop_distance=STOP_DISTANCE,
+        target=float(output_a_target), previous=float(self.output_a_target),
+        lane_change=bool(cs.leftBlinker or cs.rightBlinker))
+      if output_a_target < plan_a_target:
+        self.plan_a_target = plan_a_target
+    else:
+      self.lead_coast.reset()
     self.output_a_target = np.clip(output_a_target, ACCEL_MIN, accel_ceiling)
 
-    self.v_desired_filter.x = self.v_desired_filter.x + self.dt * (self.output_a_target + a_prev) / 2.0
+    self.v_desired_filter.x = self.v_desired_filter.x + self.dt * ((self.output_a_target if self.plan_a_target is None else self.plan_a_target) + a_prev) / 2.0
 
   def publish(self, sm, pm):
     plan_send = messaging.new_message('longitudinalPlan')

@@ -88,6 +88,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"LaneChangeFreshSignal", {PERSISTENT, BOOL, "0"}},
     {"RoadEdgeLaneAssist", {PERSISTENT, BOOL, "0"}},
     {"HighwaySpeedLimitLockout", {PERSISTENT, BOOL, "1"}},
+    {"CoastToLead", {PERSISTENT, BOOL, "0"}},
     {"GasTireRadius", {PERSISTENT, FLOAT, "0.432"}},
     {"CenterToFrontRatio", {PERSISTENT, FLOAT, "0.5"}},
     {"GasVehicleWeight", {PERSISTENT, FLOAT, "6250"}},

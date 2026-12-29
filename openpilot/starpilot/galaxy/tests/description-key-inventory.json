@@ -16,6 +16,7 @@
   "BlindSpotMetrics",
   "CameraView",
   "CenterToFrontRatio",
+  "CoastToLead",
   "CurveSpeedController",
   "CurveSpeedControllerNoLead",
   "CustomCruise",
