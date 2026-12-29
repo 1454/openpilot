@@ -1,5 +1,6 @@
 import assert from "node:assert/strict"
-import { copyText, DriveLogsPage, headline, megabytes, validStatus } from "../web/js/drive-logs.js"
+import { copyText, DriveLogsCard, DriveLogsPage, headline, megabytes, validStatus } from "../web/js/drive-logs.js"
+import { controlSearchEntries, searchSettings } from "../web/js/toggle-search.js"
 import { CONTROL_CATEGORIES, controlToolsForCategory } from "../web/js/settings.js"
 
 const status = { schemaVersion: 1, connected: true, enabled: true, parked: true, state: "idle", current: "", waiting: 0, filesSent: 3, bytesSent: 12_900_000,
@@ -12,7 +13,17 @@ assert.equal(megabytes(12_900_000), "12.9 MB")
 assert.equal(megabytes(2_340_000_000), "2.34 GB")
 
 const system = CONTROL_CATEGORIES.find(category => category.id === "system")
-assert.ok(controlToolsForCategory(system, []).some(tool => tool.path === "/drive-logs" && tool.name === "Drive Logs"))
+assert.ok(controlToolsForCategory(system, []).some(tool => tool.path === "/drive-logs" && tool.name === "Google Drive"))
+
+for (const words of ["drive", "gdrive", "google", "google drive", "drive logs"])
+  assert.equal(searchSettings(controlSearchEntries([]), words).filter(hit => hit.path === "/drive-logs").length, 1, words)
+
+// Home's card is there before, and without, an answer from the comma.
+const card = status => ({ label: DriveLogsCard.computed.label.call({ status }), detail: DriveLogsCard.computed.detail.call({ status }) })
+assert.equal(card(null).label, "Connect Google Drive")
+assert.equal(card({ ...status, connected: false }).label, "Connect Google Drive")
+assert.deepEqual(card({ ...status, state: "waiting", waiting: 12 }), { label: "Google Drive", detail: "Starts about 3 minutes after you park, 12 minutes to send" })
+assert.match(card({ ...status, lastError: "No answer" }).detail, /last try failed/)
 
 // Plain http has no clipboard API, so the older copy is used, and a blocked copy shows the text instead.
 let removed = 0, selected = ""

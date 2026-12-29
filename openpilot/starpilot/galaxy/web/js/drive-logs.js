@@ -46,6 +46,30 @@ export async function copyText(value, doc = globalThis.document, clipboard = glo
   return copied
 }
 
+// Home's entry. It stays there without an answer, so the setup is never hidden.
+export const DriveLogsCard = {
+  name: "DriveLogsCard",
+  props: { unauthorized: { type: Function, required: true }, go: { type: Function, required: true } },
+  data: () => ({ status: null }),
+  computed: {
+    label() { return this.status?.connected ? "Google Drive" : "Connect Google Drive" },
+    detail() {
+      if (!this.status?.connected) return "Send your drive logs to your own Google Drive"
+      if (this.status.lastError) return "The last try failed. Open for details"
+      const waiting = this.status.enabled && this.status.waiting ? `, ${count(this.status.waiting, "minute", "minutes")} to send` : ""
+      return headline(this.status) + waiting
+    },
+  },
+  async mounted() {
+    try {
+      const value = await requestJson("./api/drive-logs", { timeout: 10000 })
+      if (validStatus(value)) this.status = value
+    } catch (error) { if (error.status === 401) this.unauthorized() }
+  },
+  template: `<button type="button" class="gx-card gx-drive-logs__card" @click="go('/drive-logs')">
+    <i class="bi bi-google" aria-hidden="true"></i><span><strong>{{ label }}</strong><small>{{ detail }}</small></span><i class="bi bi-chevron-right" aria-hidden="true"></i></button>`,
+}
+
 export const DriveLogsPage = {
   name: "DriveLogsPage",
   components: { GxNotice, GxState, GxConfirmDialog, GalaxySettingRow },
@@ -118,32 +142,30 @@ export const DriveLogsPage = {
     },
     async disconnect() { this.asking = false; if (this.adopt(await this.post("disconnect"))) this.notice = "Disconnected. The files in your Drive stay." },
   },
-  template: `<section class="gx-settings gx-drive-logs" aria-label="Drive Logs">
-    <header class="gx-settings__header gx-page-header"><div><h1>Drive Logs</h1><p>Sends a small copy of every drive to your own Google Drive while you're parked on Wi-Fi.</p></div></header>
+  template: `<section class="gx-settings gx-drive-logs" aria-label="Google Drive">
+    <header class="gx-settings__header gx-page-header"><div><h1>Google Drive</h1><p>Sends a small copy of every drive to your own Google Drive while you're parked on Wi-Fi.</p></div></header>
     <GxState v-if="mode !== 'local'">Connect to your comma to send its drives.</GxState>
-    <GxState v-else-if="!status && !error" loading>Loading Drive Logs…</GxState>
+    <GxState v-else-if="!status && !error" loading>Loading Google Drive…</GxState>
     <GxNotice v-if="error" tone="danger">{{ error }}</GxNotice>
     <GxNotice v-if="notice && !error" tone="success">{{ notice }}</GxNotice>
     <template v-if="status">
-      <section class="gx-card gx-settings__section">
-        <div class="gx-section__header"><i class="bi bi-cloud-arrow-up" aria-hidden="true"></i><span class="gx-section__title">Status</span><span class="gx-pill" role="status">{{ status.connected ? 'Connected' : 'Not connected' }}</span></div>
-        <div class="gx-row"><div class="gx-row__info"><span class="gx-row__label">{{ title }}</span><span v-if="status.connected" class="gx-row__desc">Folder {{ status.folder }} in your Google Drive</span></div></div>
-        <template v-if="status.connected">
-          <GalaxySettingRow :row="switchRow('Send drives automatically', status.enabled, 'Only parked, only on Wi-Fi that isn\\'t metered. Recordings on the comma are never changed or deleted.')" :index="0"
-            :busy="busy" :save-value="(index, value) => enable(value === 'On')" />
-          <dl class="gx-details"><dt>Waiting</dt><dd>{{ waiting }}</dd><dt>Sent</dt><dd>{{ sent }}</dd><dt>Last sent</dt><dd>{{ lastSent }}</dd></dl>
-          <GxNotice v-if="status.lastError" tone="warn" title="Last problem">{{ status.lastError }}</GxNotice>
-          <GxNotice v-if="status.failed.length" tone="warn" title="Couldn't be read">
-            <span v-for="item in status.failed" :key="item.drive + item.minute">{{ item.drive }}, minute {{ item.minute }}: {{ item.error }}<br></span></GxNotice>
-          <div class="gx-actions gx-settings__controls">
-            <button type="button" class="gx-btn" :disabled="!canSend" @click="sendNow">{{ status.sendRequested ? 'Requested' : 'Send now' }}</button>
-            <button type="button" class="gx-btn gx-btn--tonal" :disabled="busy" @click="asking = true">Disconnect</button>
-          </div>
-        </template>
+      <section v-if="status.connected" class="gx-card gx-settings__section">
+        <div class="gx-section__header"><i class="bi bi-cloud-arrow-up" aria-hidden="true"></i><span class="gx-section__title">Status</span><span class="gx-pill" role="status">Connected</span></div>
+        <div class="gx-row"><div class="gx-row__info"><span class="gx-row__label">{{ title }}</span><span class="gx-row__desc">Folder {{ status.folder }} in your Google Drive</span></div></div>
+        <GalaxySettingRow :row="switchRow('Send drives automatically', status.enabled, 'Only parked, only on Wi-Fi that isn\\'t metered. Recordings on the comma are never changed or deleted.')" :index="0"
+          :busy="busy" :save-value="(index, value) => enable(value === 'On')" />
+        <dl class="gx-details"><dt>Waiting</dt><dd>{{ waiting }}</dd><dt>Sent</dt><dd>{{ sent }}</dd><dt>Last sent</dt><dd>{{ lastSent }}</dd></dl>
+        <GxNotice v-if="status.lastError" tone="warn" title="Last problem">{{ status.lastError }}</GxNotice>
+        <GxNotice v-if="status.failed.length" tone="warn" title="Couldn't be read">
+          <span v-for="item in status.failed" :key="item.drive + item.minute">{{ item.drive }}, minute {{ item.minute }}: {{ item.error }}<br></span></GxNotice>
+        <div class="gx-actions gx-settings__controls">
+          <button type="button" class="gx-btn" :disabled="!canSend" @click="sendNow">{{ status.sendRequested ? 'Requested' : 'Send now' }}</button>
+          <button type="button" class="gx-btn gx-btn--tonal" :disabled="busy" @click="asking = true">Disconnect</button>
+        </div>
       </section>
       <section v-if="!status.connected" class="gx-card gx-settings__section">
-        <div class="gx-section__header"><i class="bi bi-google" aria-hidden="true"></i><span class="gx-section__title">Connect your Google Drive</span></div>
-        <p class="gx-note">Do this once, on a computer. Google runs a small script in your own account, and it can only see files it made. Your Google sign-in never goes on the comma.</p>
+        <div class="gx-section__header"><i class="bi bi-google" aria-hidden="true"></i><span class="gx-section__title">Connect Google Drive</span><span class="gx-pill" role="status">Not connected</span></div>
+        <p class="gx-note">Do this once, on a computer, with Galaxy open there too. Google's script editor is built for a computer. Google runs a small script in your own account, and it can only see files it made. Your Google sign-in never goes on the comma.</p>
         <ol class="gx-drive-logs__steps">
           <li>Open <a class="gx-link" href="https://script.google.com/home/projects/create" target="_blank" rel="noopener noreferrer">script.google.com</a> and start a new project. In Project Settings, tick <b>Show "appsscript.json" manifest file in editor</b>.</li>
           <li>Paste both texts, each over everything in its file, and save.

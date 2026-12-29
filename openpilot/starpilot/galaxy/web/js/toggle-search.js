@@ -15,6 +15,8 @@ for (const category of CONTROL_CATEGORIES) for (const path of category.tools) {
 }
 PAGE_SECTIONS.set("tuning", "Driving")
 const INITIAL_PAGES = [...PAGE_SECTIONS.keys()]
+// Other words people type for a page.
+const SEARCH_WORDS = { "/drive-logs": "gdrive drive logs rlog comma upload backup connect" }
 const settingsPath = page => `/controls/page/${page}`
 const normalize = (value) => value.toLocaleLowerCase().replace(/&/g, " and ")
 
@@ -46,7 +48,7 @@ export function toolSearchEntries(tools) {
 export function controlSearchEntries(tools) {
   const entries = CONTROL_CATEGORIES.flatMap(category => controlToolsForCategory(category, tools).map(tool => ({
     path: tool.path, label: tool.name, kind: "Tool", context: category.label,
-    search: normalize([tool.name, tool.description, category.label, "Tools"].filter(Boolean).join(" ")),
+    search: normalize([tool.name, tool.description, category.label, "Tools", SEARCH_WORDS[tool.path]].filter(Boolean).join(" ")),
   })))
   for (const [label, path, category, description, setting] of [
     ["ZeroG", "/controls/category/zerog", "ZeroG", "Installed module settings and toggles"],

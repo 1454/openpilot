@@ -5261,3 +5261,7 @@
 .gx-drive-logs__steps { display: grid; gap: 1rem; padding-inline-start: 1.5rem; line-height: 1.5; }
 .gx-drive-logs__steps .gx-actions { margin-top: .5rem; flex-wrap: wrap; }
 .gx-drive-logs__text { width: 100%; font-family: ui-monospace, monospace; font-size: .75rem; }
+.gx-drive-logs__card { display: flex; align-items: center; gap: 1rem; width: 100%; padding: 1rem; color: inherit; font: inherit; text-align: start; cursor: pointer; }
+.gx-drive-logs__card > .bi-google { color: var(--primary); font-size: 1.5rem; }
+.gx-drive-logs__card > span { display: grid; flex: 1; gap: .15rem; min-width: 0; }
+.gx-drive-logs__card small { color: var(--text-muted); }
