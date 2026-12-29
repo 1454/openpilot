@@ -7,6 +7,7 @@ import { SoftwareStatusFeed } from "./software-status.js"
 import { ModelStatusFeed } from "./models.js"
 import { DriveStatsFeed } from "./drive-stats.js"
 import { WeatherVitals } from "./weather.js"
+import { DriveLogsCard } from "./drive-logs.js"
 
 // The six lightweight motifs follow the original Galaxy Personal Records row.
 const RECORD_ART = {
@@ -145,7 +146,7 @@ export function homeSummary(monitor, model, software) {
 
 export const Home = {
   name: "Home",
-  components: { GxState, GxNotice, LocalAccess, WeatherVitals },
+  components: { GxState, GxNotice, LocalAccess, WeatherVitals, DriveLogsCard },
   props: { mode: { type: String, required: true }, unauthorized: { type: Function, required: true },
     go: { type: Function, required: true } },
   data: () => ({
@@ -205,6 +206,7 @@ export const Home = {
       </div>
       <GxState v-if="mode !== 'local'">Dashboard information is available on your device.</GxState>
       <template v-else>
+        <DriveLogsCard :unauthorized="unauthorized" :go="go" />
         <section class="gx-card gx-home__last">
           <div class="gx-home__kicker"><span></span> Last drive</div>
           <p v-if="drives.status !== 'ready'" role="status">{{ drives.status === 'loading' ? 'Loading your drives…' : drives.error || 'Drive history is unavailable.' }}</p>

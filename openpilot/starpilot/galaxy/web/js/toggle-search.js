@@ -18,11 +18,14 @@ export function searchSettings(entries, query, limit = 30) {
       (a.section || "").localeCompare(b.section || "") || a.label.localeCompare(b.label)).slice(0, limit)
 }
 
+// Other words people type for a page.
+const SEARCH_WORDS = { "/drive-logs": "gdrive drive logs rlog comma upload backup connect" }
+
 export function toolSearchEntries(tools) {
   const entries = []
   const visit = (tool, parents = [], visited = new Set()) => {
     entries.push({ path: tool.path, label: tool.name, kind: "Tool", context: parents.join(" · "),
-      search: normalize([tool.name, tool.description, ...parents, "Tools"].join(" ")) })
+      search: normalize([tool.name, tool.description, ...parents, "Tools", SEARCH_WORDS[tool.path]].filter(Boolean).join(" ")) })
     if (visited.has(tool.path)) return
     const next = new Set(visited).add(tool.path)
     for (const child of tool.children || []) visit(child, [...parents, tool.name], next)

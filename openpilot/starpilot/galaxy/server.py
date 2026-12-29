@@ -101,7 +101,7 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
                 starport_client=None, navigation=None, offline_maps=None, drive_state=None, cloud_provider=None, cloud_offroad=None, projection_layout=None,
                 local_access=None, tmux_live=None, starport_logs=None, starport_log_sender=None, hotspot=None, toyota_tools=None,
                 replay_client=None, replay_root=None,
-                spotify_setup=None, companion=None, phone_location=None, reverse_proxy=None, local_hostnames=None, sound_preview=None):
+                spotify_setup=None, drive_logs=None, companion=None, phone_location=None, reverse_proxy=None, local_hostnames=None, sound_preview=None):
   from openpilot.starpilot.galaxy.local_hostnames import LocalHostnames
   hostname_source = local_hostnames if local_hostnames is not None else LocalHostnames(clock=clock)
   from openpilot.starpilot.galaxy.companion import CompanionRegistry, APK_PATH
@@ -256,6 +256,7 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
   bluetooth_source = bluetooth
   starport_setup_source = starport_setup
   spotify_setup_source = spotify_setup
+  drive_logs_source = drive_logs
   starport_client_source = starport_client
   starport_source_lock = threading.Lock()
   starport_registry_source = None
@@ -430,6 +431,15 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
                                           enable_bluetooth=enable_bluetooth)
         server.starport_setup_source = starport_setup_source
     return starport_setup_source
+
+  def drive_logs_owner():
+    nonlocal drive_logs_source
+    with bluetooth_lock:
+      if drive_logs_source is None:
+        from openpilot.common.params import Params
+        from openpilot.starpilot.galaxy.drive_logs import DriveLogs
+        drive_logs_source = DriveLogs(parked=lambda: Params().get_bool('IsOffroad'))
+    return drive_logs_source
 
   def spotify_owner():
     nonlocal spotify_setup_source
@@ -999,6 +1009,15 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
           # immediately before sending potentially sensitive content.
           if self.require_session():
             self.json(200, result)
+      elif path == '/api/drive-logs':
+        if self.require_session():
+          try:
+            result = drive_logs_owner().status()
+          except (OSError, RuntimeError, ValueError):
+            self.json(503, {'error': 'Drive Logs is unavailable'})
+          else:
+            if self.require_session():
+              self.json(200, result)
       elif path == '/api/starport/logs/send':
         if self.require_session():
           self.json(200, starport_log_sender().status())
@@ -1733,6 +1752,7 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
                       '/api/starport/logs/send',
                       '/api/starport/pairing/response', '/api/starport/pairing/cancel', '/api/starport/pairing/select',
                       '/api/spotify/enable', '/api/spotify/key', '/api/spotify/preferences', '/api/spotify/control', '/api/spotify/maintenance',
+                      '/api/drive-logs/script', '/api/drive-logs/connect', '/api/drive-logs/enable', '/api/drive-logs/send', '/api/drive-logs/disconnect',
                       '/api/ui/layout', '/api/ui/layout/preview', '/api/favorites/slots',
                       '/api/maps/start', '/api/maps/cancel',
                         '/api/bluetooth/action', '/api/controllers/action',
@@ -1746,7 +1766,7 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
         self.json(405, {'error': 'Method unavailable'})
         return
       if (path.startswith(('/api/companion/', '/api/replay/', '/api/recordings/', '/api/connect/', '/api/cameras/', '/api/settings/', '/api/maps/',
-                           '/api/bluetooth/',
+                           '/api/bluetooth/', '/api/drive-logs/',
                            '/api/starport/', '/api/spotify/', '/api/controllers/', '/api/vehicle-selection/', '/api/toyota-tools/',
                            '/api/models/', '/api/ui/', '/api/favorites/', '/api/sounds/', '/api/software/',
                            '/api/drives/', '/api/navigation/', '/api/drive-state/', '/api/sentry/', '/api/crash-reports/')) and
@@ -2506,6 +2526,31 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
             self.json(200, result)
           else:
             self.json(401, {'error': 'Sign in to Galaxy'})
+        return
+      if path.startswith('/api/drive-logs/'):
+        from openpilot.starpilot.galaxy.drive_logs import DriveLogsRejected
+        try:
+          owner = drive_logs_owner()
+          if path == '/api/drive-logs/script' and payload == {}:
+            result = owner.script()
+          elif path == '/api/drive-logs/connect' and type(payload) is dict and set(payload) == {'url'}:
+            result = owner.connect(payload['url'])
+          elif path == '/api/drive-logs/enable' and type(payload) is dict and set(payload) == {'enabled'}:
+            result = owner.enable(payload['enabled'])
+          elif path == '/api/drive-logs/send' and payload == {}:
+            result = owner.request_send()
+          elif path == '/api/drive-logs/disconnect' and payload == {}:
+            result = owner.disconnect()
+          else:
+            self.json(400, {'error': 'Invalid Drive Logs request'})
+            return
+        except DriveLogsRejected as error:
+          self.json(409, {'error': str(error)})
+        except (OSError, RuntimeError, ValueError):
+          self.json(503, {'error': 'Drive Logs is unavailable'})
+        else:
+          if self.require_session():
+            self.json(200, result)
         return
       if path == '/api/starport/logs/send':
         if type(payload) is not dict or set(payload) not in ({'message'}, {'message', 'discord'}):

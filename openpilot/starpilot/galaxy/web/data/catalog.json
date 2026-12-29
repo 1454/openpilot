@@ -2,6 +2,13 @@
   "mode": "offline-preview",
   "tools": [
     {
+      "name": "Google Drive",
+      "path": "/drive-logs",
+      "icon": "bi-google",
+      "description": "Send your drive logs to your own Google Drive",
+      "availability": "local-only"
+    },
+    {
       "name": "Bluetooth",
       "path": "/bluetooth",
       "icon": "bi-bluetooth",

@@ -108,6 +108,12 @@ def spotify_enabled(started: bool, params: Params, CP: car.CarParams) -> bool:
   return COMMA_HARDWARE and platform.system() == "Linux" and enabled()
 
 
+def drive_logs_enabled(started: bool, params: Params, CP: car.CarParams) -> bool:
+  from openpilot.starpilot.drive_logs.store import enabled
+
+  return not started and platform.system() == "Linux" and enabled()
+
+
 def jetlink_enabled(started: bool, params: Params, CP: car.CarParams) -> bool:
   if not COMMA_HARDWARE or platform.system() != 'Linux':
     return False
@@ -205,6 +211,7 @@ procs = [
   PythonProcess(
     "starportd", "openpilot.starpilot.system.starport.daemon", starport_enabled, enabled=COMMA_HARDWARE, restart_on_exit=True
   ),  # boot can race bluetoothd (NoSuchUnit)
+  PythonProcess("drive_logs", "openpilot.starpilot.drive_logs.sender", drive_logs_enabled, enabled=COMMA_HARDWARE, restart_on_exit=True),
   PythonProcess("spotifyd", "openpilot.starpilot.soloist.supervisor", spotify_enabled, enabled=COMMA_HARDWARE, restart_on_exit=True),
   # Boot can race the audio device; selfdrived blocks engagement while soundd is down.
   PythonProcess("soundd", "openpilot.selfdrive.ui.soundd", driverview, restart_on_exit=True),
