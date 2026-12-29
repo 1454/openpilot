@@ -23,6 +23,7 @@ class Destination(StrEnum):
   SOUNDS = "sounds"
   DRIVING_MODEL = "driving_model"
   DRIVING_CONTROLS = "driving_controls"
+  ADDED_CONTROLS = "added_controls"
   SYSTEM = "system"
   APPEARANCE = "appearance"
   VEHICLE = "vehicle"
@@ -44,11 +45,14 @@ class DestinationAvailability:
 RAIL = ((Destination.STAR, "StarPilot"), (Destination.DEVICE, "Device"), (Destination.NETWORK, "Network"),
         (Destination.BLUETOOTH, "Bluetooth"), (Destination.TOGGLES, "Toggles"), (Destination.SOFTWARE, "Software"),
         (Destination.DEVELOPER, "Developer"))
-TILES = ((Destination.SOUNDS, "Sounds & Alerts", "sound"), (Destination.DRIVING_MODEL, "Driving Model", "aicar"),
+# Added Controls spans the first row; the others fill two rows of three.
+TILES = ((Destination.ADDED_CONTROLS, "Added Controls", "display"),
+         (Destination.SOUNDS, "Sounds & Alerts", "sound"), (Destination.DRIVING_MODEL, "Driving Model", "aicar"),
          (Destination.DRIVING_CONTROLS, "Driving Controls", "steering"), (Destination.SYSTEM, "System", "system"),
          (Destination.APPEARANCE, "Appearance", "display"), (Destination.VEHICLE, "Vehicle Settings", "vehicle"))
 
 COMPACT_MENU = (
+  (Destination.ADDED_CONTROLS, "Added Controls", "icons_mici/settings/device/lkas.png", 72, 56),
   (Destination.TOGGLES, "Toggles", "icons_mici/settings.png", 64, 64),
   (Destination.NETWORK, "Network", "icons_mici/settings/network/wifi_strength_full.png", 76, 56),
   (Destination.BLUETOOTH, "Bluetooth", "icons_mici/settings/bluetooth.png", 64, 64),
@@ -102,8 +106,9 @@ class SettingsAction:
 def tile_rects(state: SettingsState) -> tuple[tuple[int, int, int, int], ...]:
   x, width = (520.0, 1620.0) if state.sidebar_expanded else (20.0, 2120.0)
   tile_width = (width - 32) / 3
-  return tuple((round(x + column * (tile_width + 16)), 112 + row * 477, round(tile_width), 461)
-               for row in range(2) for column in range(3))
+  return ((round(x), 112, round(width), 216),
+          *((round(x + column * (tile_width + 16)), 344 + row * 361, round(tile_width), 345)
+            for row in range(2) for column in range(3)))
 
 
 class SettingsInput:

@@ -653,7 +653,7 @@ class DisplaySettingsTests(unittest.TestCase):
     self.assertTrue(snapshot.settings.destination(Destination.SYSTEM).available)
     emitted = []
     settings_input = SettingsInput(Profile.LARGE, emitted.append)
-    x, y, width, height = tile_rects(snapshot.settings)[3]
+    x, y, width, height = tile_rects(snapshot.settings)[4]
     settings_input.press(x + width / 2, y + height / 2, snapshot.settings)
     settings_input.release(x + width / 2, y + height / 2, snapshot.settings)
     self.assertEqual(emitted[0].destination.destination, Destination.SYSTEM)

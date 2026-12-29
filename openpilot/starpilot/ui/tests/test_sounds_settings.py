@@ -179,7 +179,7 @@ class SoundsSettingsTests(unittest.TestCase):
   def test_large_tile_swipe_and_sound_row_request(self):
     actions = []
     settings_input = SettingsInput(Profile.LARGE, actions.append)
-    x, y, width, height = tile_rects(SettingsState())[0]
+    x, y, width, height = tile_rects(SettingsState())[1]
     settings_input.press(x + width / 2, y + height / 2, SettingsState())
     settings_input.release(x + width / 2, y + height / 2, SettingsState())
     self.assertEqual(actions[0].destination.destination, Destination.SOUNDS)

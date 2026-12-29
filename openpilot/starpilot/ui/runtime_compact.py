@@ -150,6 +150,11 @@ class StarMiciMainLayout(MiciMainLayout):
         self._models_compact = ModelsCompact(self.star)
       self._models_compact.open()
       return
+    if destination == runtime.Destination.ADDED_CONTROLS:
+      from openpilot.starpilot.ui.feature_settings_compact import FeatureSettingsCompact
+
+      FeatureSettingsCompact(self.star).open(runtime.FeaturePage.ADDED)
+      return
     if destination == runtime.Destination.DRIVING_CONTROLS:
       from openpilot.starpilot.ui.feature_settings_compact import FeatureSettingsCompact
 

@@ -8,7 +8,7 @@ from openpilot.starpilot.ui.settings_state import COMPACT_MENU, SettingsAction, 
 from openpilot.system.ui.widgets.nav_widget import NavWidget
 
 GROUPS = {
-  'Settings': ('Driving', 'Device', 'Updates', 'Drive state'),
+  'Settings': ('Added Controls', 'Driving', 'Device', 'Updates', 'Drive state'),
   'Driving': ('Driving Controls', 'Driving Model', 'Vehicle', 'Preferences'),
   'Device': ('Connections', 'Galaxy', 'Visuals', 'System'),
   'System': ('Display', 'Privacy & units', 'Device tools', 'Developer'),

@@ -72,7 +72,8 @@ const save = (key, value) => { try { localStorage.setItem(key, value) } catch {}
 const MOBILE_DESTINATIONS = ["/system", "/navigation", "/recordings", "/zerog"].map(path => NAV.find(item => item.path === path))
   .map(item => ({ id: "destination:" + item.path, label: item.name, icon: item.icon, path: item.path }))
 // Navigation's own tabs hold everything Nav Settings lists, so the bottom bar shows it once.
-const MOBILE_CATEGORIES = [...MOBILE_DESTINATIONS, ...CONTROL_CATEGORIES.filter(category => category.id !== "navigation")]
+// Added Controls comes first, so it is one tap away wherever Galaxy opens.
+const MOBILE_CATEGORIES = [CONTROL_CATEGORIES[0], ...MOBILE_DESTINATIONS, ...CONTROL_CATEGORIES.slice(1).filter(category => category.id !== "navigation")]
 const mobileCategoryId = id => id === "navigation" ? "destination:/navigation" : id
 
 const state = reactive({

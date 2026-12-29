@@ -1218,6 +1218,11 @@ class StarShellSession(TeslaSpeedActions, ModelSettingsRuntime):
         self.sounds_request(request)
     self._snapshot_cache = None
 
+  def _feature_parent(self) -> str | None:
+    """Back from a page opened inside Added Controls returns there, not to Driving Controls."""
+    parent = feature_parent_page(self.feature_page)
+    return FeaturePage.ADDED if parent == FeaturePage.HUB and self.feature_root_page == FeaturePage.ADDED else parent
+
   def _feature_ui(self, action: FeatureUiAction) -> None:
     if self._mode != ShellMode.SETTINGS or self.selected != Destination.DRIVING_CONTROLS:
       return
@@ -1227,7 +1232,7 @@ class StarShellSession(TeslaSpeedActions, ModelSettingsRuntime):
       if getattr(self, "feature_edit_key", None) is not None:
         self.feature_edit_key = None
       else:
-        parent = feature_parent_page(self.feature_page)
+        parent = self._feature_parent()
         if parent is None or self.feature_page == self.feature_root_page:
           self.selected = Destination.STAR
         else:
@@ -1408,7 +1413,8 @@ class StarShellSession(TeslaSpeedActions, ModelSettingsRuntime):
       drive = self.drive_state.snapshot()
       availability = tuple(replace(item, available=item.destination in
                                    (Destination.TOGGLES, Destination.DEVICE, Destination.SOFTWARE,
-                                    Destination.DRIVING_MODEL, Destination.DRIVING_CONTROLS, Destination.APPEARANCE, Destination.GALAXY,
+                                    Destination.DRIVING_MODEL, Destination.DRIVING_CONTROLS, Destination.ADDED_CONTROLS,
+                                    Destination.APPEARANCE, Destination.GALAXY,
                                     Destination.NETWORK, Destination.BLUETOOTH, Destination.VEHICLE, Destination.DEVELOPER) or
                                    (item.destination == Destination.FORCE_DRIVE and drive["available"]) or
                                    snapshot.device.offroad and item.destination == Destination.PAIR)
@@ -1426,7 +1432,8 @@ class StarShellSession(TeslaSpeedActions, ModelSettingsRuntime):
         self.feature_scroll = feature_scroll(self.feature_scroll, 0, len(feature.rows))
       feature = replace(feature, scroll=0 if feature.editor else self.feature_scroll, sidebar_expanded=self.sidebar_expanded,
                         parent_title=feature.parent_title if feature.editor else
-                        "StarPilot" if self.feature_page == self.feature_root_page else feature_parent_title(self.feature_page))
+                        "StarPilot" if self.feature_page == self.feature_root_page else
+                        "Added Controls" if self._feature_parent() == FeaturePage.ADDED else feature_parent_title(self.feature_page))
       snapshot = replace(snapshot, features=feature)
     if self.profile == Profile.LARGE and mode == ShellMode.SETTINGS and self.selected == Destination.SOUNDS:
       sounds = self.sounds_snapshot()
@@ -1623,9 +1630,10 @@ class StarShellSession(TeslaSpeedActions, ModelSettingsRuntime):
           self.selected = Destination.STAR
         elif action.destination.available and self.profile == Profile.LARGE:
           self.selected = destination
-          if destination in (Destination.DRIVING_CONTROLS, Destination.VEHICLE):
+          if destination in (Destination.DRIVING_CONTROLS, Destination.ADDED_CONTROLS, Destination.VEHICLE):
             self.selected = Destination.DRIVING_CONTROLS
-            self.feature_page = self.feature_root_page = FeaturePage.VEHICLE if destination == Destination.VEHICLE else FeaturePage.HUB
+            self.feature_page = self.feature_root_page = {
+              Destination.VEHICLE: FeaturePage.VEHICLE, Destination.ADDED_CONTROLS: FeaturePage.ADDED}.get(destination, FeaturePage.HUB)
             self.feature_scroll = 0
             self.feature_edit_key = None
           elif destination == Destination.SOUNDS:

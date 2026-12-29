@@ -2,7 +2,7 @@ import { reactive } from "../vendor/vue/vue.esm-browser.js"
 
 // Home shortcuts are saved per browser, like the theme and the pinned menu.
 const PINS_KEY = "galaxy-home-pins"
-const DEFAULT_PINS = Object.freeze(["/system", "/navigation", "/recordings"])
+const DEFAULT_PINS = Object.freeze(["/controls/category/added", "/system", "/navigation", "/recordings"])
 const USAGE_KEY = "galaxy-home-usage"
 export const HOME_SHORTCUTS = 6
 // A visit counts half as much after this long, so suggestions follow recent habits.

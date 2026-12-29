@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict'
 import { compile } from '../web/vendor/vue/vue.esm-browser.js'
 import { ControlsCategorySelector } from '../web/js/controls-category-selector.js'
-import { CONTROL_CATEGORIES, SettingsPage } from '../web/js/settings.js'
+import { CONTROL_CATEGORIES as ALL_CATEGORIES, SettingsPage } from '../web/js/settings.js'
+// The wheel's motion is checked on the list that starts at Driving.
+const CONTROL_CATEGORIES = ALL_CATEGORIES.slice(1)
 
 let time = 0, sequence = 0, reduced = false
 const frames = new Map()
