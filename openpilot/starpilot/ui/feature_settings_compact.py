@@ -80,6 +80,8 @@ class FeatureSettingsCompact:
     if hub_filter:
       cards = []
     for row in state.rows:
+      if row.parent:
+        row = replace(row, label=f"{row.parent}: {row.label}")
       if hub_filter and not hub_filter(row):
         continue
       if row.page and row.available:

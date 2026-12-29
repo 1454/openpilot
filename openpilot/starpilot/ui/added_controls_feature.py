@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 import math
 
 from openpilot.selfdrive.controls.lib.gas_command import stock_drag_and_area
 from openpilot.starpilot.saved_document import commit_exact
 from openpilot.starpilot.saved_source import read_saved
+from openpilot.starpilot.ui.added_controls_links import AddedLinks, NESTED
 from openpilot.starpilot.ui.feature_settings_state import FeaturePage, FeatureRow, FeatureSettingsRequest
 
 LB_TO_KG = 0.453592
@@ -68,9 +70,13 @@ def _fmt(number: float, decimals: int) -> str:
   return f"{round(number, decimals):g}"
 
 
+NESTED_DEPTH = dict.fromkeys(NESTED, 1) | {"E2ESlowingAssist": 1, "E2ESlowingAcceptedSpeed": 2}  # these sit under Driving Modes
+
+
 class AddedControlsFeature:
   def __init__(self, owner):
     self.owner = owner
+    self.links = AddedLinks(owner.params, owner.vehicle_params)
 
   def _cp(self):
     return self.owner.vehicle_params()
@@ -244,6 +250,20 @@ class AddedControlsFeature:
     rows: list[FeatureRow] = [
       FeatureRow("", "Driving Modes", "Automatic switches between Chill and End to End. Chill and End to End stay in one mode.",
                  page=FeaturePage.CONDITIONAL, available=True),
+      self._bool_row(
+        "E2ESlowingAssist",
+        "E2E Slowing Assist",
+        False,
+        allowed,
+        "Let model braking slow the car for a slow lead while driving in Chill.",
+      ),
+      self._bool_row(
+        "E2ESlowingAcceptedSpeed",
+        "E2E Accepted Lead Speed",
+        False,
+        allowed,
+        "Also start that assist when the accepted lead speed is under 55 km/h, not only the model speed.",
+      ),
       FeatureRow("heading:added_toggles", "Toggles", ""),
       self._bool_row(
         "EndDriverMonitoring",
@@ -266,35 +286,21 @@ class AddedControlsFeature:
         False,
         allowed,
         ("Track vision leads from distance history before the future and responsive stages. "
-         "Off leaves stock radar/vision lead selection. Turns off Distance Lead Speed while it is on."),
+         "Off leaves stock radar/vision lead selection. While it is on, Distance Lead Speed is not used."),
       ),
       self._bool_row(
         "LeadFutureMotion",
         "Future Lead Position",
         False,
         allowed,
-        "Nudge lead speed and range using the model's 0, 2, and 4 second positions. Requires the lead tracker. Bounded to about -2 to +1 m/s and 0.3 m.",
+        "Nudge lead speed and range using the model's 0, 2, and 4 second positions. Bounded to about -2 to +1 m/s and 0.3 m.",
       ),
       self._bool_row(
         "LeadResponsiveMotion",
         "Responsive Lead",
         False,
         allowed,
-        "Add extra slowing when recent range history shows the lead is closing. Requires the lead tracker. Can brake more than the lead is actually slowing.",
-      ),
-      self._bool_row(
-        "E2ESlowingAssist",
-        "E2E Slowing Assist",
-        False,
-        allowed,
-        "Let model braking slow the car for a slow lead without turning on experimental mode.",
-      ),
-      self._bool_row(
-        "E2ESlowingAcceptedSpeed",
-        "E2E Accepted Lead Speed",
-        False,
-        allowed,
-        "Also start that assist when the accepted lead speed is under 55 km/h, not only the model speed. Requires E2E slowing assist.",
+        "Add extra slowing when recent range history shows the lead is closing. Can brake more than the lead is actually slowing.",
       ),
       self._bool_row(
         "LaneChangeFreshSignal",
@@ -337,11 +343,23 @@ class AddedControlsFeature:
     ]
     for key in NUMERIC_KEYS:
       rows.append(self._numeric_row(key, allowed))
-    return rows
+    return [self._linked(row) for row in rows]
+
+  def _linked(self, row: FeatureRow) -> FeatureRow:
+    """Gray a setting that would do nothing now, say what it needs, and show it under the setting it needs."""
+    if row.key not in ADDED_KEYS:
+      return row
+    link = self.links.shown(row.key, row.value)
+    depth = NESTED_DEPTH.get(row.key, 0)
+    return replace(row, available=row.available and (not link.needs or link.waiting), waiting=link.waiting,
+                   notice=link.notice, disabled_reason=link.notice if link.needs else row.disabled_reason,
+                   nested=depth, parent=link.parent if depth else "")
 
   def apply(self, request: FeatureSettingsRequest) -> bool:
     key = request.key
     if key not in ADDED_KEYS or request.vehicle_fingerprint is not None or request.capability is not None:
+      return False
+    if self.links.blocked(key, request.value):
       return False
     if not self.owner.authority("preferences"):
       return False
@@ -371,7 +389,8 @@ class AddedControlsFeature:
         return False
       res = commit_exact(
         self.owner.params, key=key, max_bytes=16, raw=raw_target,
-        expected=request.expected, authorized=lambda: self.owner.authority("preferences"),
+        expected=request.expected,
+        authorized=lambda: self.owner.authority("preferences") and not self.links.blocked(key, request.value),
         temp_prefix=".added-toggle-",
       )
       return bool(res.committed and res.verified)
@@ -396,7 +415,7 @@ class AddedControlsFeature:
     encoded = _fmt(number, decimals).encode("utf-8")
 
     def authorized_num() -> bool:
-      if not self.owner.authority("preferences"):
+      if not self.owner.authority("preferences") or self.links.blocked(key, request.value):
         return False
       if key == "CenterToFrontRatio":
         cur_sierra, sierra_ok = read_saved(self.owner.params, "SierraLateral", 8)

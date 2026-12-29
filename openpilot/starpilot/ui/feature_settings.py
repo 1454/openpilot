@@ -28,6 +28,7 @@ DETAIL_SIZE = 35
 SUBTITLE_MIN_SIZE = 24
 SUBTITLE_TONES = {"ok": rl.Color(70, 200, 110, 255), "warn": rl.Color(251, 191, 36, 255)}
 PAGE_TRANSITION_TIME = 0.18
+NEST_WIDTH = 64
 EDGE_ACCENT = rl.color_lerp(PANEL_BG, ACCENT, 0.4)
 EDGE_FADE_HEIGHT = 96
 EDGE_FADE_CLEAR = rl.Color(PANEL_BG.r, PANEL_BG.g, PANEL_BG.b, 0)
@@ -161,16 +162,23 @@ class FeatureSettingsView:
           value = _boolean_value(row)
           heading = (bool(row.label) and not (row.key or row.page or row.value or row.reason or
                                              row.choices or row.step or row.repair_value or row.actions))
-          if value is True and row.available:
-            bounds = rl.Rectangle(left + 28, y + 2, 2098 - left, FEATURE_ROW_HEIGHT - 8)
+          lit = row.available and not row.waiting
+          indent = row.nested * NEST_WIDTH
+          text_left = left + 55 + indent
+          if value is True and lit:
+            bounds = rl.Rectangle(left + 28 + indent, y + 2, 2098 - left - indent, FEATURE_ROW_HEIGHT - 8)
             draw_rounded_fill(bounds, ACTIVE_ROW_BG, radius_px=12)
             draw_rounded_stroke(bounds, ACTIVE_ROW_BORDER, radius_px=12)
-          rl.draw_line(left + 55, y + FEATURE_ROW_HEIGHT - 3, 2094, y + FEATURE_ROW_HEIGHT - 3, ROW_SEPARATOR)
+          rl.draw_line(text_left, y + FEATURE_ROW_HEIGHT - 3, 2094, y + FEATURE_ROW_HEIGHT - 3, ROW_SEPARATOR)
+          if row.nested:
+            branch = text_left - NEST_WIDTH + 16
+            rl.draw_line_ex(rl.Vector2(branch, y - 6), rl.Vector2(branch, y + FEATURE_ROW_HEIGHT / 2), 4, CONTROL_BORDER)
+            rl.draw_line_ex(rl.Vector2(branch, y + FEATURE_ROW_HEIGHT / 2), rl.Vector2(text_left - 12, y + FEATURE_ROW_HEIGHT / 2), 4, CONTROL_BORDER)
           if rows_state.page == "sounds:overview" or row.presets and not rows_state.editor:
             self._value_summary(row, y, left)
             continue
           has_control = bool(row.actions or row.page or _confirmation(row) or row.available or value is not None)
-          width = (feature_action_left(row) - 24 if has_control else 2094) - (left + 55)
+          width = (feature_action_left(row) - 24 if has_control else 2094) - text_left
           detail = value_text(row) if row.key == "LaneCenteringStrength" else row.value + (" " + row.unit if row.unit and row.value != "Auto" else "")
           if value is not None or (row.available and not row.actions and not row.page and not _confirmation(row) and not row.repair_value):
             detail = ""
@@ -188,9 +196,10 @@ class FeatureSettingsView:
           step = detail_bottom - detail_top + 8
           height = label_bottom - label_top + (12 + len(lines) * step - 8 if lines else 0)
           top = y + (FEATURE_ROW_HEIGHT - height) / 2
-          self.fonts.draw(label, FontRole.NORMAL, LABEL_SIZE, left + 55, top - label_top, TEXT_MUTED if heading else TEXT_PRIMARY)
+          self.fonts.draw(label, FontRole.NORMAL, LABEL_SIZE, text_left, top - label_top,
+                          TEXT_MUTED if heading or row.notice and row.disabled_reason else TEXT_PRIMARY)
           for index, line in enumerate(lines):
-            self.fonts.draw(line, FontRole.NORMAL, DETAIL_SIZE, left + 55,
+            self.fonts.draw(line, FontRole.NORMAL, DETAIL_SIZE, text_left,
                             top + label_bottom - label_top + 12 + index * step - detail_top, TEXT_SECONDARY)
           if heading:
             continue
@@ -245,9 +254,9 @@ class FeatureSettingsView:
               self._center("Open >", DETAIL_SIZE, button)
             action = rl.Rectangle(FEATURE_CONTROL_LEFT, y + 18, FEATURE_CONTROL_RIGHT - FEATURE_CONTROL_LEFT, FEATURE_ROW_HEIGHT - 36)
             self._center("On" if value else "Off", LABEL_SIZE, rl.Rectangle(1760, action.y, 220, action.height),
-                         TEXT_PRIMARY if row.available else TEXT_MUTED, role=FontRole.NORMAL)
+                         TEXT_PRIMARY if lit else TEXT_MUTED, role=FontRole.NORMAL)
             draw_aether_toggle(rl.Rectangle(1993, y + FEATURE_ROW_HEIGHT / 2 - 30.5, 113, 61), value,
-                               available=row.available, seed_id=f"{state.page}:{row.key}")
+                               available=lit, seed_id=f"{state.page}:{row.key}")
           elif row.available:
             if row.repair_value:
               active = pressed == FeatureUiAction("change", row)

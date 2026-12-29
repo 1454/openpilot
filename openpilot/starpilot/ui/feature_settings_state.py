@@ -133,6 +133,10 @@ class FeatureRow:
   learning_eligible: bool | None = None
   level: SettingLevel | None = None  # None inherits the containing category.
   disabled_reason: str = ""
+  nested: int = 0  # how far to indent the row under the setting it needs
+  parent: str = ""  # the setting it is shown under
+  waiting: bool = False  # saved on, but its requirement is off: drawn gray, and it can only be turned off
+  notice: str = ""  # shown ahead of the description
   action_reasons: tuple[str, ...] = ()
 
 
@@ -251,6 +255,8 @@ def lane_strength_level(row: FeatureRow) -> float | None:
 def value_reason(row: FeatureRow) -> str:
   if row.available and lane_strength_level(row) is not None:
     return "1–10; 5 is normal. Lower values reduce centering and higher values strengthen it"
+  if row.notice:
+    return f"{row.notice} {row.reason}".strip()
   return (row.learned_value + ' · ' + row.reason) if row.learned_value else row.reason
 
 
