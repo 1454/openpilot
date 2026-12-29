@@ -47,6 +47,8 @@ class FeatureSettingsCompact:
       self._populate(page, page_name)
     cards = [GreyBigButton(state.title.lower(), state.subtitle.lower())]
     for row in state.rows:
+      if row.parent:
+        row = replace(row, label=f"{row.parent}: {row.label}")
       if row.page and row.available:
         button = BigButton(row.label.lower(), row.value.lower())
         button.set_click_callback(lambda name=row.page: self.open(name))

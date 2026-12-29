@@ -46,6 +46,7 @@ class Frame:
   wheel_override_blocked: bool = False
   wheel_override_since_ns: int = 0
   filtered_ego_delta_mps: float | None = None
+  set_speed_ready: bool = True  # False: a SET equal to the offered limit is not approval
 
 
 @dataclass(frozen=True)
@@ -152,7 +153,7 @@ def step(state: State, frame: Frame) -> Result:
   ego = frame.ego_pair
   candidate = selected.observation.candidate
   matches_set = False
-  if (active_path and candidate is not None and frame.selected_kind is sd.DomainStatus.VALID and
+  if (active_path and frame.set_speed_ready and candidate is not None and frame.selected_kind is sd.DomainStatus.VALID and
       ego.status is sd.DomainStatus.VALID and ego.session_id == state.session_id and ego.timestamp_ns == frame.now_ns and
       acc.number(ego.raw_mps) and acc.number(ego.cluster_mps)):
     assert ego.raw_mps is not None and ego.cluster_mps is not None

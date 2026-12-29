@@ -12,6 +12,7 @@ from openpilot.starpilot.controllers.wheel_actions import LIFETIME_NS as WHEEL_A
 from openpilot.starpilot.speed_limits import acceptance as acc
 from openpilot.starpilot.speed_limits import action_arbitration as arb
 from openpilot.starpilot.speed_limits import composition as comp
+from openpilot.starpilot.speed_limits import highway_lockout as lockout
 from openpilot.starpilot.speed_limits import selection as sel
 from openpilot.starpilot.speed_limits import speed_domain as sd
 from openpilot.starpilot.speed_limits.runtime_settings import ADVANCE_SECONDS, Settings
@@ -141,6 +142,8 @@ class Runtime:
     self.ledger = arb.new_ledger(session_id)
     self.map_source = MapSource()
     self.advance = Advance()
+    self.lockout = lockout.State()
+    self._driver_chose = False
     self._seen: dict[sel.Source, float] = {}
     self._offered: sel.Source | None = None
     self.vision_diagnostic = acc.Observation(acc.ObservationKind.UNKNOWN)
@@ -452,6 +455,36 @@ class Runtime:
     return replace(frame, adoption_observations=proposals, confirmation_started_ns=self.advance.started_ns,
                    preview_reverted=preview_reverted)
 
+  @property
+  def _lockout_on(self) -> bool:
+    return self.settings.enabled and self.settings.highway_lockout
+
+  def _highway_lockout(self, frame: comp.Frame, sm, now_ns: int) -> comp.Frame:
+    """Make a low camera reading ask the driver first while a highway limit is in use (see highway_lockout.py)."""
+    observations = frame.adoption_observations if frame.adoption_observations is not None else frame.observations
+    selected = sel.select_limit(observations, frame.selection_policy)
+    candidate = selected.observation.candidate if not selected.errors else None
+    ego = frame.ego_pair
+    self.lockout = lockout.update(self.lockout, candidate=candidate, accepted=self.state.acceptance.accepted,
+      driver_chose=self._driver_chose, speed_mps=ego.cluster_mps if ego.status is sd.DomainStatus.VALID else None,
+      driver_slowing=bool(sm['carState'].brakePressed) or not frame.authority.can_control, now_ns=now_ns)
+    self._driver_chose = False
+    if not self._lockout_on:
+      return frame
+    low = lockout.released(self.lockout)
+    if low is not None:
+      # The driver already slowed to this road's speed, so the lower limit replaces the held one. It can only lower the cap.
+      accepted = acc.AcceptedLimit(low, self.session_id, now_ns)
+      self.state = replace(self.state, acceptance=replace(self.state.acceptance, accepted=accepted, rejected=None,
+        observation=acc.Observation(acc.ObservationKind.UNKNOWN), pending=None, presentation=None, timer_running=False))
+      self.history_limit = accepted
+      return frame
+    if lockout.waiting(self.lockout) and candidate in (None, self.lockout.low):
+      # Ask even when lower limits are normally accepted without a prompt, and don't read a matching SET as a yes.
+      return replace(frame, set_speed_ready=False,
+                     acceptance_policy=replace(frame.acceptance_policy, confirm_lower=True))
+    return frame
+
   def _action(self, request: Action | None, now_ns: int) -> tuple[acc.DriverAction | None, acc.AdoptRequest | None, int | None]:
     if request is None or request.session_id != self.session_id or request.kind not in ("accept", "reject", "adopt"):
       return None, None, None
@@ -498,8 +531,14 @@ class Runtime:
       wheel_since = cruise_event.wheel_override_since_ns
     frame = self._frame(sm, CP, now_ns, now_boot_ns, action, adopt, classified, wheel_override_blocked=wheel_override_blocked)
     frame = replace(frame, confirmation_grace_ns=confirmation_grace_ns, wheel_override_since_ns=wheel_since)
+    frame = self._highway_lockout(frame, sm, now_ns)
     result = comp.step(self.state, frame)
     self.state = result.state
+    basis = result.acceptance.basis if result.acceptance is not None else ''
+    if basis in ('driver_accept', 'driver_adopt'):
+      self._driver_chose = True
+    elif basis == 'driver_reject' and self.lockout.low is not None:
+      self.lockout = replace(self.lockout, refused_mps=self.lockout.low.speed_mps)
     self.advance.observe(result)
     if not result.errors and result.acceptance is not None:
       accepted = self.state.acceptance.accepted
@@ -629,6 +668,8 @@ class Runtime:
     elif pending is None and self.current_presentation is not None and self.current_presentation.candidate == current_selection.observation.candidate:
       state.presentationId = self.current_presentation.presentation_id
     state.status = result.status
+    if self._lockout_on and lockout.waiting(self.lockout):
+      state.reason = lockout.REASON
     if state.source == 'dashboard' and state.observationKind == 'valid':
       evidence = sm['slcDashboardObservation']
       state.sourceProducerSessionId = str(evidence.producerSessionId)

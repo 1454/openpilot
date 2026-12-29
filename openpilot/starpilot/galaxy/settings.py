@@ -420,6 +420,8 @@ def _projection(row: FeatureRow) -> dict:
           **({"coordinate": row.key.removeprefix("torque:surface:")} if row.key.startswith("torque:surface:") and row.key != "torque:surface:reset" else {}),
           **({"acceptedFindingValue": row.accepted_finding_value} if row.accepted_finding_value is not None else {}),
           "heading": is_heading(row.key), "collapsed": bool(row.collapsed),
+          **({"nested": row.nested} if row.nested else {}), **({"waiting": True} if row.waiting else {}),
+          **({"notice": row.notice} if row.notice else {}),
           **({"previewSound": row.key} if row.key in SOUND_SPECS else {})}
 
 
