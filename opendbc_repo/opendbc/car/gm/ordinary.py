@@ -15,7 +15,7 @@ from openpilot.selfdrive.controls.lib.gas_command import (
 
 
 def demands(accel, speed, orientation, cp, *, min_gas=-650, max_gas=2041, inactive_gas=-650, brake_threshold=-0.1, stop_speed=0.25, acc_tune=False,
-            truck_tuning=None, lead_visible=False, set_speed_error=0.0, stopping=False, gas_model=None):
+            truck_tuning=None, lead_visible=False, set_speed_error=0.0, stopping=False, gas_model=None, engine_first=None):
   is_silverado = str(getattr(cp, "carFingerprint", "")) in ("CHEVROLET_SILVERADO", "CHEVROLET_SILVERADO_CC")
   stock_cd, stock_area = stock_drag_and_area(is_silverado, cp.wheelbase)
   stock_radius = 0.075 * cp.wheelbase + 0.1453
@@ -47,6 +47,8 @@ def demands(accel, speed, orientation, cp, *, min_gas=-650, max_gas=2041, inacti
         brake, command, stopping, truck_tuning.friction_active)
     else:
       truck_tuning.friction_active = False
+  if engine_first is not None and not (truck_tuning is not None and truck_tuning.enabled):
+    brake = engine_first.brake(brake, speed, stopping)
   return (inactive_gas if brake > 0 else gas), brake
 
 

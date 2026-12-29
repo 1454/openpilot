@@ -65,6 +65,25 @@ def truck_tuning_supported(cp):
     return False
 
 
+ENGINE_FIRST_ENGAGE = 20    # friction units, half of what truck tuning lets the engine do alone
+ENGINE_FIRST_MIN_SPEED = 6.0  # m/s; below this the transmission pushes the truck along, so the brakes stay in charge
+
+
+class EngineFirst:
+  """Let engine braking do the light slowing (up to about 0.2 m/s^2) before any friction brake is asked for."""
+
+  def __init__(self):
+    self.enabled = False
+    self.friction_active = False
+
+  def brake(self, apply_brake: int, speed: float, stopping: bool) -> int:
+    if not self.enabled or stopping or speed < ENGINE_FIRST_MIN_SPEED:
+      self.friction_active = apply_brake > 0
+      return apply_brake
+    self.friction_active = apply_brake > TRUCK_FRICTION_BRAKE_RELEASE if self.friction_active else apply_brake >= ENGINE_FIRST_ENGAGE
+    return apply_brake if self.friction_active else 0
+
+
 class TruckTuning:
   def __init__(self):
     self.enabled = False

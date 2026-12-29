@@ -19,6 +19,7 @@ from openpilot.selfdrive.modeld.constants import ModelConstants
 from openpilot.selfdrive.controls.lib.accel_boost import AccelBoost
 from openpilot.selfdrive.controls.lib.added_toggles import AddedToggles
 from openpilot.selfdrive.controls.lib.curve_speed import CurveSpeed
+from openpilot.selfdrive.controls.lib.lead_coast import LeadCoast
 from openpilot.selfdrive.controls.lib.e2e_slowing import E2ESlowingAssist, get_model_lead_speed
 from openpilot.selfdrive.controls.lib.personality_accel_boost import PersonalityAccelBoost
 from openpilot.starpilot.longitudinal.encouragement import BOOST_RATE, Encouragement
@@ -62,6 +63,7 @@ from openpilot.starpilot.car.tesla import dash_speed as tesla_dash_speed
 E2E_ASSIST_KEY = "E2ESlowingAssist"
 E2E_ACCEPTED_SPEED_KEY = "E2ESlowingAcceptedSpeed"
 E2E_TOGGLE_KEYS = (E2E_ASSIST_KEY, E2E_ACCEPTED_SPEED_KEY)
+LEAD_COAST_KEY = "CoastToLead"
 
 A_CRUISE_MAX_VALS = np.array([1.6, 1.2, 0.8, 0.6])
 A_CRUISE_MAX_BP = np.array([0., 10.0, 25., 40.])
@@ -191,8 +193,10 @@ class LongitudinalPlanner:
     self.lead_approach = LeadApproach(dt, CP.longitudinalActuatorDelay)
     self.e2e_assist = E2ESlowingAssist(dt)
     self.e2e_assist_active = False
-    # plannerd attaches Params; without it both toggles read off.
-    self.added_toggles = AddedToggles(E2E_TOGGLE_KEYS, None)
+    # plannerd attaches Params; without it these toggles read off.
+    self.added_toggles = AddedToggles((*E2E_TOGGLE_KEYS, LEAD_COAST_KEY), None)
+    self.lead_coast = LeadCoast(dt)
+    self.plan_a_target = None  # the request before Coast to Lead lowered it
 
     self.v_desired_filter = FirstOrderFilter(init_v, 2.0, self.dt)
     self.a_cruise = init_a
@@ -324,6 +328,9 @@ class LongitudinalPlanner:
       self.v_desired_filter.x = v_ego
       self.output_a_target = clip_float64(sm['carState'].aEgo, ACCEL_MIN, ACCEL_MAX)
       self.a_cruise = self.output_a_target
+      self.plan_a_target = None
+    # The plan continues from its own last request, so Coast to Lead can't make its later braking gentler.
+    a_prev = self.output_a_target if self.plan_a_target is None else self.plan_a_target
 
     # Prevent divergence, smooth in current v_ego
     self.v_desired_filter.x = max(0.0, self.v_desired_filter.update(v_ego))
@@ -332,7 +339,7 @@ class LongitudinalPlanner:
     prev_accel_constraint = not (reset_state or sm['carState'].standstill)
 
     if self.CP.openpilotLongitudinalControl:
-      self.mpc.set_cur_state(self.v_desired_filter.x, self.output_a_target)
+      self.mpc.set_cur_state(self.v_desired_filter.x, a_prev)
     else:
       self.mpc.set_cur_state(v_ego, sm['carState'].aEgo)
     profile_follow = self.last_profile.follow_seconds if self.last_profile is not None else None
@@ -461,9 +468,6 @@ class LongitudinalPlanner:
       self.fcw = self.fcw and should_trigger_planner_fcw(leads[0], float(v_ego))
     if self.fcw:
       cloudlog.info("FCW triggered")
-
-    # Save starting point for next iteration
-    a_prev = self.output_a_target
 
     action_delay = self.CP.longitudinalActuatorDelay if self.action_delay_override is None else self.action_delay_override
     action_t = action_delay + DT_MDL
@@ -605,14 +609,14 @@ class LongitudinalPlanner:
                                      cruise_seed, steer_angle_without_offset, self.CP, self.dt,
                                      accel_coast, self.allow_throttle, cruise_profile,
                                      base_brake_floor=global_floor, selected_acceleration_max=selected_acceleration, faster_takeoffs=faster_takeoffs,
-                                     a_target_prev=self.output_a_target,
+                                     a_target_prev=a_prev,
                                      ease_slc_braking=v_cruise == ceiling.effective_mps and not relevant_lead, speed_step=speed_step,
                                      downhill_error=downhill_error, gentle_settle=gentle_settle, predicted_speed=predicted_speed)
     if self.button_cruise is not None:
       button_target = self.button_cruise.sample(
         sm, now_ns=sample_now_ns, drive_id=drive_id, target_speed=v_cruise,
         brake_floor=max(ACCEL_MIN, -cruise_profile.cruise_brake_magnitude if cruise_profile is not None else global_floor),
-        speed=self.v_desired_filter.x, previous_accel=self.output_a_target, reference=self.mpc,
+        speed=self.v_desired_filter.x, previous_accel=a_prev, reference=self.mpc,
         blocked=bool(reset_state or not profile_eligible or not self.allow_throttle or traffic_mode is not False or self.fcw or
                      self.force_stop_plan.forcing or self.force_stop_plan.should_stop or output_should_stop_mpc or
                      sm['modelV2'].action.shouldStop or wheel_coast is not None or downhill_error is not None or
@@ -814,13 +818,28 @@ class LongitudinalPlanner:
     if model_y_no_lead_takeoff and not reset_state and not self.output_should_stop and abs(v_ego) <= MIN_ALLOW_THROTTLE_SPEED:
       # Cruise can be preloaded while CEM holds the brakes. Ramp from the published target when it releases.
       output_a_target = min(output_a_target, max(0., a_prev) + float(J_CRUISE_VALS[0]) * self.dt)
-    self.output_a_target = clip_float64(output_a_target, ACCEL_MIN, 0. if downhill_error is not None else accel_ceiling)
+    accel_max = 0. if downhill_error is not None else accel_ceiling
+    self.plan_a_target = None
+    if added[LEAD_COAST_KEY]:
+      plan_a_target = clip_float64(output_a_target, ACCEL_MIN, accel_max)
+      output_a_target = self.lead_coast.update(
+        eligible=bool(profile_eligible and not reset_state and not force_decel and
+                      not (cs.gasPressed or cs.brakePressed or cs.standstill) and
+                      getattr(sm, 'valid', {}).get('radarState', False) is True),
+        lead=leads[0], v_ego=float(v_ego), follow_seconds=float(self.mpc.params[0, 4]), stop_distance=STOP_DISTANCE,
+        target=float(output_a_target), previous=float(self.output_a_target),
+        lane_change=bool(cs.leftBlinker or cs.rightBlinker))
+      if output_a_target < plan_a_target:
+        self.plan_a_target = plan_a_target
+    else:
+      self.lead_coast.reset()
+    self.output_a_target = clip_float64(output_a_target, ACCEL_MIN, accel_max)
 
     self.extra_boost_mps2 = 0.
     if (converge and traffic_mode is False and not boost_blocked and not self.output_should_stop and self.output_a_target > 0.):
       self.extra_boost_mps2 = max(0., min(self.output_a_target, extra_boost_ceiling) - without_extra_boost)
 
-    self.v_desired_filter.x = self.v_desired_filter.x + self.dt * (self.output_a_target + a_prev) / 2.0
+    self.v_desired_filter.x = self.v_desired_filter.x + self.dt * ((self.output_a_target if self.plan_a_target is None else self.plan_a_target) + a_prev) / 2.0
 
   def publish(self, sm, pm):
     plan_send = messaging.new_message('longitudinalPlan')
