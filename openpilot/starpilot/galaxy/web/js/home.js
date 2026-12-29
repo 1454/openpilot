@@ -9,6 +9,7 @@ import { ModelStatusFeed } from "./models.js"
 import { DriveStatsFeed } from "./drive-stats.js"
 import { WeatherVitals } from "./weather.js"
 import { homeShortcuts, shortcuts } from "./shortcuts.js"
+import { DriveLogsCard } from "./drive-logs.js"
 
 // The six lightweight motifs follow the original Galaxy Personal Records row.
 const RECORD_ART = {
@@ -154,7 +155,7 @@ export function homeSummary(monitor, model, software) {
 
 export const Home = {
   name: "Home",
-  components: { WikiHelp, GxState, GxNotice, LocalAccess, WeatherVitals },
+  components: { WikiHelp, GxState, GxNotice, LocalAccess, WeatherVitals, DriveLogsCard },
   props: { mode: { type: String, required: true }, unauthorized: { type: Function, required: true },
     go: { type: Function, required: true }, destinations: { type: Array, default: () => [] } },
   emits: ["customize"],
@@ -213,6 +214,7 @@ export const Home = {
       <div class="gx-home__hero gx-page-header">
         <div><h1>Dashboard</h1><p class="gx-note">Your saved drives and current device</p></div><div class="gx-actions"><button type="button" class="gx-btn gx-btn--tonal" @click="go('/logs/help')">Get help</button><WikiHelp /></div>
       </div>
+      <DriveLogsCard v-if="mode === 'local'" :unauthorized="unauthorized" :go="go" />
       <section v-if="mode === 'local'" class="gx-card gx-home__last gx-card--featured gx-card--flush-header">
         <div class="gx-section__header"><i class="bi bi-car-front" aria-hidden="true"></i><h2 class="gx-section__title">Last Drive</h2></div>
         <p v-if="drives.status !== 'ready'" role="status">{{ drives.status === 'loading' ? 'Loading your drives…' : drives.error || 'Drive history is unavailable.' }}</p>

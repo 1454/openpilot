@@ -90,7 +90,7 @@ const EXTRA_TOOLS = {
   "/tuning/plots": ["Live Plots", "View live driving data", "bi-graph-up"],
   "/device-preferences": ["Force Drive State", "Select a temporary drive state", "bi-car-front"],
   "/settings/recovery": ["Changed Settings", "Review and reset settings that differ from defaults", "bi-arrow-counterclockwise"],
-  "/drive-logs": ["Drive Logs", "Send your drives to your own Google Drive", "bi-cloud-arrow-up"],
+  "/drive-logs": ["Google Drive", "Send your drive logs to your own Google Drive", "bi-google"],
   "/controls/page/favorites": ["Quick Select", "Choose shortcuts for your driving screen", "bi-star"],
   "/controls/page/data": ["Data & Connections", "Configure cloud services and remote access", "bi-cloud"],
 }

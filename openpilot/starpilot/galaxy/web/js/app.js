@@ -70,7 +70,7 @@ const THEME_KEY = "galaxy-preview-theme"
 const PIN_KEY = "galaxy-preview-nav-pinned"
 const stored = (key) => { try { return localStorage.getItem(key) } catch { return null } }
 const save = (key, value) => { try { localStorage.setItem(key, value) } catch {} }
-const MOBILE_DESTINATIONS = ["/system", "/navigation", "/recordings", "/zerog"].map(path => NAV.find(item => item.path === path))
+const MOBILE_DESTINATIONS = ["/drive-logs", "/system", "/navigation", "/recordings", "/zerog"].map(path => NAV.find(item => item.path === path))
   .map(item => ({ id: "destination:" + item.path, label: item.name, icon: item.icon, path: item.path }))
 // Navigation's own tabs hold everything Nav Settings lists, so the bottom bar shows it once.
 // Added Controls comes first, so it is one tap away wherever Galaxy opens.

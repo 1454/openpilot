@@ -1,6 +1,7 @@
 export const NAV = Object.freeze([
   { name: "Home", path: "/", icon: "bi-house-fill" },
   { name: "Settings", path: "/settings", icon: "bi-toggle-on" },
+  { name: "Google Drive", path: "/drive-logs", icon: "bi-google" },
   { name: "Navigation", path: "/navigation", icon: "bi-signpost-split" },
   { name: "Updates", path: "/system", icon: "bi-arrow-repeat" },
   { name: "ZeroG", path: "/zerog", icon: "bi-layers" },
