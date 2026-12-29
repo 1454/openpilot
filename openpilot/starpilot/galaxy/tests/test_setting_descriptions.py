@@ -8,7 +8,7 @@ from openpilot.starpilot.ui.feature_settings_state import FeatureRow
 from openpilot.starpilot.ui.long_profile_feature import CATEGORY_HELP, VALUE_HELP
 from openpilot.starpilot.longitudinal.profile_preferences import SCALARS
 from openpilot.starpilot.controllers.wheel_actions import KEYS as WHEEL_KEYS
-from openpilot.starpilot.conditional_mode.actions import PREFIX, RESET
+from openpilot.starpilot.conditional_mode.actions import BOOLEAN_FIELDS, NUMBER_FIELDS
 
 
 def inventory():
@@ -36,9 +36,9 @@ def test_generated_inventory_matches_actual_canonical_field_and_button_sources()
     assert set(scalars) <= keys
     assert {'long_repair:' + key for key in scalars} <= keys
   assert {'wheel:' + key for key in WHEEL_KEYS} <= keys
-  assert {key for key in keys if key.startswith(PREFIX) and not key.startswith('conditional:button:')} == {
-    RESET, PREFIX + 'cem:stop_lights', PREFIX + 'cem:model_stop_s',
-  }
+  for section in ('cem', 'ccm'):
+    assert {'conditional:' + section + ':' + field for field in
+            BOOLEAN_FIELDS[section] | NUMBER_FIELDS[section] | {'persist_manual'}} <= keys
   for name in ('traffic', 'aggressive', 'standard', 'relaxed'):
     for category in CATEGORY_HELP:
       assert 'profile:' + name + ':' + category in keys
@@ -72,8 +72,8 @@ def test_real_warning_kept_after_purpose_and_false_blanket_next_drive_removed():
   pending = FeatureRow('AlwaysOnLateral', 'Always On Lateral', 'On', reason='Applies after the next startup')
   assert 'pending vehicle configuration' in description(pending)
   assert 'pending vehicle configuration' not in description(replace(pending, reason='Keep steering assistance available'))
-  assert 'Enhanced Stops' in purpose(FeatureRow('conditional:cem:stop_lights', 'Stop lights', 'On'))
-  assert 'look for a stop' in purpose(FeatureRow('conditional:cem:model_stop_s', 'Model stop time', '3'))
+  assert 'below' in purpose(FeatureRow('conditional:cem:speed_mps', 'Speed', '20'))
+  assert 'at or above' in purpose(FeatureRow('conditional:ccm:speed_mps', 'Speed', '20'))
   camera = FeatureRow('SLCPriority1', 'Primary source', 'Vision',
                       reason='Camera signs are unavailable; choose a connected source')
   assert description(camera).startswith(purpose(camera))

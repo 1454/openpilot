@@ -142,40 +142,44 @@ def retire_settings(params):
   if "display" not in completed:
     if _retire_display_switches(params, issues):
       finish("display")
-  if "driving_mode" not in completed and _retire_driving_modes(params, issues):
-    finish("driving_mode")
+  if "driving_mode" in completed and _restore_driving_mode(params, issues):
+    completed.discard("driving_mode")
+    params.put(STATE_KEY, {"version": 1, "completed": sorted(completed)}, block=True)
   params.remove("AdvancedLateralTune")
   return tuple(issues)
 
 
-def _retire_driving_modes(params, issues):
+def _restore_driving_mode(params, issues):
+  """Undo upstream's one-time move to End to End.
+
+  Upstream testing removed the driving mode choice on Dec 16 and rewrote the saved
+  mode at startup, keeping every saved condition. This branch still has the choice,
+  so a device that ran that code goes back to Automatic. A mode picked since then,
+  or a source that cannot be read, is left alone.
+  """
   from dataclasses import replace
 
   from openpilot.starpilot.conditional_mode.actions import commit_mode
   from openpilot.starpilot.conditional_mode.policy import ModeChoice
-  from openpilot.starpilot.conditional_mode.preferences import (
-    PreferenceError, SavedPreferences, decode_preferences, encode_preferences,
-  )
+  from openpilot.starpilot.conditional_mode.preferences import PreferenceError, decode_preferences, encode_preferences
   from openpilot.starpilot.conditional_mode.runtime_settings import read_mode_sources
 
   (raw, readable), (baseline, baseline_readable), (safe, safe_readable) = read_mode_sources(params, wait=True)
   units, units_readable = read_saved(params, "IsMetric", 8)
   if not (readable and baseline_readable and safe_readable and units_readable):
-    issues.append("Driving mode sources unavailable; preserving saved values")
+    issues.append("Driving mode sources unavailable; restoring Automatic on the next startup")
     return False
   try:
-    saved = SavedPreferences() if raw is None else decode_preferences(raw)
+    saved = decode_preferences(raw) if raw is not None else None
   except PreferenceError:
-    issues.append("Invalid legacy mode document retained")
-    return False
-  if saved.mode is ModeChoice.STOCK and baseline == b"1":
+    issues.append("Invalid driving mode document retained")
     return True
-  # Keep the original stop-light choices and the shared wheel settings source.
-  document = encode_preferences(replace(saved, mode=ModeChoice.STOCK))
-  result = commit_mode(params, document, b"1", expected=raw, expected_baseline=baseline,
-                       expected_units=units, expected_safe=safe, authorized=lambda: True)
+  if saved is None or saved.mode is not ModeChoice.STOCK or baseline != b"1":
+    return True
+  result = commit_mode(params, encode_preferences(replace(saved, mode=ModeChoice.CEM)), b"0", expected=raw,
+                       expected_baseline=baseline, expected_units=units, expected_safe=safe, authorized=lambda: True)
   if not result.verified:
-    issues.append("Could not verify End to End setup; retrying on startup")
+    issues.append("Could not restore Automatic driving mode; retrying on startup")
   return result.verified
 
 

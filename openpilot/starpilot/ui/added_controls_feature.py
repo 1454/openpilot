@@ -7,7 +7,7 @@ import math
 from openpilot.selfdrive.controls.lib.gas_command import stock_drag_and_area
 from openpilot.starpilot.saved_document import commit_exact
 from openpilot.starpilot.saved_source import read_saved
-from openpilot.starpilot.ui.feature_settings_state import FeatureRow, FeatureSettingsRequest
+from openpilot.starpilot.ui.feature_settings_state import FeaturePage, FeatureRow, FeatureSettingsRequest
 
 LB_TO_KG = 0.453592
 KG_TO_LB = 1.0 / LB_TO_KG
@@ -241,6 +241,8 @@ class AddedControlsFeature:
     allowed = bool(configurable and self.owner.authority("preferences"))
     no_uploads_raw, _ = read_saved(self.owner.params, "NoUploads", 16)
     rows: list[FeatureRow] = [
+      FeatureRow("", "Driving Modes", "Automatic switches between Chill and End to End. Chill and End to End stay in one mode.",
+                 page=FeaturePage.CONDITIONAL, available=True),
       FeatureRow("heading:added_toggles", "Toggles", ""),
       self._bool_row(
         "EndDriverMonitoring",

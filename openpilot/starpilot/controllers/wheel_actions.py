@@ -10,15 +10,14 @@ from openpilot.starpilot.saved_source import read_saved
 from openpilot.starpilot.conditional_mode.ui_action import fresh_service
 
 
-RETIRED_MODE_ACTION = 5
 SCREEN_OFF_ACTION = 15
 ACTIONS = {
   "Set cruise speed": 16, "Off": 0, "Cycle personality": 1, "Force coast": 2, "Pause steering": 3, "Pause longitudinal": 4,
-  "Traffic mode": 6, "Switchback Mode": 7, "Bookmark": 8,
+  "Experimental override": 5, "Traffic mode": 6, "Switchback Mode": 7, "Bookmark": 8,
   "Toggle AOL": 9, "Adopt speed limit": 10, "Quick Select 1": 11, "Quick Select 2": 12,
   "Quick Select 3": 13, "Pulse and glide": 14, "Toggle Screen Off": SCREEN_OFF_ACTION,
 }
-ACTION_VALUES = frozenset(str(value).encode() for value in (*ACTIONS.values(), RETIRED_MODE_ACTION))
+ACTION_VALUES = frozenset(str(value).encode() for value in ACTIONS.values())
 KEYS = ("LKASButtonControl", "MainCruiseButtonControl", "DistanceButtonControl", "LongDistanceButtonControl",
         "VeryLongDistanceButtonControl", "CancelButtonControl", "LongCancelButtonControl", "VeryLongCancelButtonControl",
         "ModeButtonControl", "LongModeButtonControl", "VeryLongModeButtonControl", "StarButtonControl",
@@ -27,8 +26,8 @@ PADDLE_KEY = "LeftPaddleButtonControl"
 LIFETIME_NS = 250_000_000
 GM_DISTANCE_MENU_NS = 3_500_000_000
 SESSION = re.compile(r"[0-9a-f]{32}\Z")
-DELIVERED_ACTIONS = frozenset((1, 2, 6, 7, 8, 10, 11, 12, 13, 14, SCREEN_OFF_ACTION))
-DEFAULTS = {"DistanceButtonControl": 1, "VeryLongDistanceButtonControl": 6}
+DELIVERED_ACTIONS = frozenset((1, 2, 5, 6, 7, 8, 10, 11, 12, 13, 14, SCREEN_OFF_ACTION))
+DEFAULTS = {"DistanceButtonControl": 1, "LongDistanceButtonControl": 5, "VeryLongDistanceButtonControl": 6}
 BUTTON_KEYS = {
   Button.LKAS: (KEYS[0],), Button.DISTANCE: KEYS[2:5], Button.MODE: KEYS[8:11], Button.CUSTOM: KEYS[11:14],
 }
@@ -133,8 +132,7 @@ def capture(params):
     raw, readable = read_saved(params, key, 8)
     if not readable or raw is not None and raw not in ACTION_VALUES:
       return None
-    action = int(raw) if raw is not None else DEFAULTS.get(key, 0)
-    result[key] = 0 if action == RETIRED_MODE_ACTION else action
+    result[key] = int(raw) if raw is not None else DEFAULTS.get(key, 0)
   return result
 
 

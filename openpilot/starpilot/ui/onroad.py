@@ -79,9 +79,9 @@ def driving_mode_description(state: OnroadState) -> str:
       return "Traffic Mode"
     if boost_displayed(state):
       return "Boosting"
-    if state.conditional_effective is not None and state.conditional_effective.effective_experimental:
-      return "Slowing Down"
-    return "Cruising" if lateral else "Speed Control Only"
+    experimental = (state.conditional_effective.effective_experimental if state.conditional_effective is not None
+                    else state.experimental_enabled)
+    return "ACC - End to End" if experimental else "ACC - Chill"
   if lateral:
     return "Always On Lateral"
   if state.aol_latched and state.aol_armed_at_stop:

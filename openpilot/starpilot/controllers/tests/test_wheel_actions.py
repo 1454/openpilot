@@ -53,13 +53,11 @@ def context(tmp_path):
 
 def test_exact_catalog_and_missing_vs_saved_off(context):
   params, _ = context
-  assert sorted(ACTIONS.values()) == [*range(5), *range(6, 17)]
+  assert sorted(ACTIONS.values()) == list(range(17))
   assert ACTIONS["Toggle Screen Off"] == SCREEN_OFF_ACTION
   assert len(KEYS) == 15
   assert capture(params)['DistanceButtonControl'] == 1
-  assert capture(params)['LongDistanceButtonControl'] == 0
-  params.put('LongDistanceButtonControl', 5, block=True)
-  assert capture(params)['LongDistanceButtonControl'] == 0
+  assert capture(params)['LongDistanceButtonControl'] == 5
   assert capture(params)['VeryLongDistanceButtonControl'] == 6
   params.put('DistanceButtonControl', 0, block=True)
   assert capture(params)['DistanceButtonControl'] == 0
@@ -121,10 +119,6 @@ def test_real_distance_short_delivers_once_and_claims_serialized_release(context
   owner.observe(params, cp, state(), now_ns=NOW, drive_id=DRIVE)
   assert not any(action for _, action in owner.observe(params, cp, state(True), now_ns=NOW + 10_000_000, drive_id=DRIVE))
   commands = owner.observe(params, cp, state(False), now_ns=NOW + 20_000_000, drive_id=DRIVE)
-  if code == 5:
-    assert commands == ()
-    assert owner.suppress_distance_release
-    return
   assert commands == ((key, code),)
   assert owner.suppress_distance_release
   assert not any(action for _, action in owner.observe(params, cp, state(), now_ns=NOW + 30_000_000, drive_id=DRIVE))
