@@ -79,7 +79,7 @@ export const CONTROL_CATEGORIES = Object.freeze([
   ] },
   { id: "system", label: "System", icon: "bi-hdd", cards: [
     { id: "device", group: "device", items: ["/settings/recovery", "/device-preferences"] },
-    { id: "logs", label: "Logs & Help", icon: "bi-life-preserver", items: ["/logs/help", "/logs/troubleshoot", "/logs/monitor", "/logs/crashes", "/logs/tmux"] },
+    { id: "logs", label: "Logs & Help", icon: "bi-life-preserver", items: ["/drive-logs", "/logs/help", "/logs/troubleshoot", "/logs/monitor", "/logs/crashes", "/logs/tmux"] },
   ] },
 ].map(controlCategory))
 const DEFAULT_CATEGORY = CONTROL_CATEGORIES.find(category => category.id === "driving")
@@ -89,6 +89,7 @@ const EXTRA_TOOLS = {
   "/tuning/plots": ["Live Plots", "View live driving data", "bi-graph-up"],
   "/device-preferences": ["Force Drive State", "Select a temporary drive state", "bi-car-front"],
   "/settings/recovery": ["Changed Settings", "Review and reset settings that differ from defaults", "bi-arrow-counterclockwise"],
+  "/drive-logs": ["Drive Logs", "Send your drives to your own Google Drive", "bi-cloud-arrow-up"],
   "/controls/page/favorites": ["Quick Select", "Choose shortcuts for your driving screen", "bi-star"],
   "/controls/page/data": ["Data & Connections", "Configure cloud services and remote access", "bi-cloud"],
 }

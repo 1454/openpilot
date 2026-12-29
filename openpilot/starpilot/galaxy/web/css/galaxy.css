@@ -5257,3 +5257,7 @@
 }
 .gx-row--waiting .gx-row__label, .gx-row--waiting .gx-row__desc, .gx-row--waiting .gx-switch { opacity: .5; }
 .gx-row__notice { display: block; font-weight: 600; }
+.gx-drive-logs .gx-card > :not(.gx-section__header, .gx-row) { margin: 1rem; }
+.gx-drive-logs__steps { display: grid; gap: 1rem; padding-inline-start: 1.5rem; line-height: 1.5; }
+.gx-drive-logs__steps .gx-actions { margin-top: .5rem; flex-wrap: wrap; }
+.gx-drive-logs__text { width: 100%; font-family: ui-monospace, monospace; font-size: .75rem; }
