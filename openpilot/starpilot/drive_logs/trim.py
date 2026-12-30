@@ -107,6 +107,8 @@ def _small_model(event, log) -> bytes:
       part.z = list(source.z)
     else:
       part.x = list(source.x)
+    if field == 'position':
+      part.y, part.yStd = list(source.y), list(source.yStd)
   model.leadsV3, model.meta, model.action = old.leadsV3, old.meta, old.action
   return new.to_bytes()
 
