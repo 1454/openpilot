@@ -7,7 +7,7 @@ from openpilot.common.params import Params
 from openpilot.common.realtime import Priority, config_realtime_process, set_core_affinity
 from openpilot.common.swaglog import cloudlog
 from openpilot.selfdrive.controls.lib.ldw import LaneDepartureWarning
-from openpilot.selfdrive.controls.lib.longitudinal_planner import LongitudinalPlanner, NATIVE_PLAN_INPUTS
+from openpilot.selfdrive.controls.lib.longitudinal_planner import FALSE_STOP_KEY, LongitudinalPlanner, NATIVE_PLAN_INPUTS
 import openpilot.cereal.messaging as messaging
 from openpilot.cereal.services import SERVICE_LIST
 from openpilot.starpilot.speed_limits.planner_host import (
@@ -124,6 +124,15 @@ def curve_for_frame(host: CurveHost | None, sm, CP, now_ns: int, *, drive_id: in
 def confirm_curve_frame(host: CurveHost | None, planner: LongitudinalPlanner, now_ns: int) -> None:
   if host is not None:
     host.runtime.confirm_applied(now_ns, applied=bool(planner.last_curve_ceiling_applied))
+
+
+def set_moving_stops(skip: bool, host: ConditionalPlannerHost | None, force_stop) -> None:
+  """Both stop detectors follow the same switch, so they never disagree about what counts as a stop."""
+  if host is not None:
+    projector = host.mode.projector
+    projector.stop_detector.skip_moving_stops = projector.perception_stop_detector.skip_moving_stops = skip
+  if force_stop is not None:
+    force_stop.light.skip_moving_stops = skip
 
 
 def wheel_override_blocked(force_stop: EnhancedStopRuntime | None, curve_host: CurveHost | None, *, curve_backlog: bool = False) -> bool:
@@ -554,6 +563,7 @@ def starpilot_main():
         lead_approach_key = lead_approach_for_frame(approach_preferences, sm, CP, now_ns)
         if curve_preferences is not None and curve_host is not None:
           curve_preferences.refresh(curve_host, now_ns)
+        set_moving_stops(longitudinal_planner.added_toggles[FALSE_STOP_KEY], conditional_host, force_stop_owner)
         conditional_handoff = (conditional_handoff_for_frame(conditional_host, sm, CP, clock_pair[0], current_start_ns)
                                if clock_pair is not None else None)
         wheel_coast.conditional_stop = bool(conditional_handoff is not None and conditional_host is not None and
