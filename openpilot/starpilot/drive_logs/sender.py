@@ -34,6 +34,22 @@ class Refused(RuntimeError):
   """Google or the script answered, but not with yes. The text is shown in Galaxy."""
 
 
+def network_problem(error: BaseException) -> str:
+  """What failed, in words that hold no address: the error's own text does."""
+  names, seen = set(), error
+  while isinstance(seen, BaseException) and len(names) < 10:
+    names.add(type(seen).__name__)
+    inner = getattr(seen, 'reason', None) or next((part for part in seen.args if isinstance(part, BaseException)), None)
+    seen = inner if isinstance(inner, BaseException) else seen.__cause__
+  if names & {'NameResolutionError', 'gaierror'}:
+    return 'the address lookup failed'
+  if names & {'ConnectTimeout', 'ConnectTimeoutError', 'NewConnectionError'}:
+    return "couldn't connect"
+  if 'ReadTimeout' in names:
+    return 'it took too long'
+  return 'the connection dropped'
+
+
 def post(url: str, key: str, name: str, data: bytes, *, timeout: float = 180) -> str:
   import requests
   body = json.dumps({'key': key, 'name': name, 'md5': hashlib.md5(data, usedforsecurity=False).hexdigest(),
@@ -41,7 +57,7 @@ def post(url: str, key: str, name: str, data: bytes, *, timeout: float = 180) ->
   try:
     reply = requests.post(url, data=body, headers={'Content-Type': 'application/json'}, timeout=(15, timeout))
   except requests.RequestException as error:
-    raise OSError(f'No answer from Google ({type(error).__name__})') from None  # the error text holds the address
+    raise OSError(f'No answer from Google: {network_problem(error)}') from None
   try:
     answer = reply.json()
   except ValueError:
