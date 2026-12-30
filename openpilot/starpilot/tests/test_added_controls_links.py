@@ -104,7 +104,8 @@ def test_a_nested_setting_sits_right_under_the_one_it_needs(menu):
     if row.parent:
       above = next(item for item in reversed(rows[:index]) if item.nested < row.nested)
       assert above.label == row.parent and labels.index(row.parent) == rows.index(above)
-  assert [row.key for row in rows if row.parent] == ["E2ESlowingAcceptedSpeed", "LeadFutureMotion", "LeadResponsiveMotion", "GasGradeUphillCap"]
+  assert [row.key for row in rows if row.parent] == ["E2ESlowingAcceptedSpeed", "LeadFutureMotion", "LeadResponsiveMotion", "LaunchShapeLow", "LaunchShapeHigh",
+                                                          "GasGradeUphillCap"]
 
 
 def test_lead_stages_do_nothing_without_the_tracker():
