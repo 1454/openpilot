@@ -18,6 +18,8 @@ SOURCES = (("SLCPriority1", b"Vision"), ("SLCPriority2", b"Map Data"), ("SLCPrio
 GM1500_REPLACES = ("GasTireRadius", "GasDragCoeff", "GasFrontalArea", "GasAirDensity", "GasGradeGain", "GasGradeUphillCap")
 # Shown indented under the setting it needs.
 NESTED = {
+  "LaunchShapeLow": ("LaunchShape", "Firm Launch, Soft Cruise"),
+  "LaunchShapeHigh": ("LaunchShape", "Firm Launch, Soft Cruise"),
   "E2ESlowingAcceptedSpeed": ("E2ESlowingAssist", "E2E Slowing Assist"),
   "LeadFutureMotion": ("BatmobileLeadTracker", "Batmobile Lead Tracker"),
   "LeadResponsiveMotion": ("BatmobileLeadTracker", "Batmobile Lead Tracker"),
@@ -70,6 +72,8 @@ class AddedLinks:
     """What this setting is waiting for, or an empty string when it can act."""
     if key in ("LeadFutureMotion", "LeadResponsiveMotion") and not self._on("BatmobileLeadTracker"):
       return "Batmobile Lead Tracker"
+    if key in ("LaunchShapeLow", "LaunchShapeHigh") and self._raw("LaunchShape") == b"0":
+      return "Firm Launch, Soft Cruise"
     if key == "LeadDistanceVelocity" and self._on("BatmobileLeadTracker"):
       return "Batmobile Lead Tracker off"
     if key == "E2ESlowingAcceptedSpeed" and not self._on("E2ESlowingAssist"):
