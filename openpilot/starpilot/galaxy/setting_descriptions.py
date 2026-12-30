@@ -208,6 +208,9 @@ DESCRIPTIONS = {
   'CoastToLead': ('Lifts off the gas early behind a slower car, stays off it for a moment if the car drops out of view, and brakes lightly '
                   'early when there is no room to coast. It only asks for less speed than the normal plan. On your truck, light slowing uses '
                   'the engine before the brakes.'),
+  'SkipFalseStops': ('Keeps going when the driving model only hesitates, like next to stopped cars in another lane. A real stop stays in one place on '
+                     'the road, so a stopping point that keeps moving ahead no longer counts. Signs, bends, cars ahead and close stops work as before. '
+                     'A light can count up to about a second later.'),
   'LaunchShape': ('Pulls at one steady rate from a stop to 20 mph, then softer from about 24 mph up. The steady pull waits for the driving model to go, '
                   'eases in turns and keeps the gap to the car ahead. Off goes back to your acceleration profile.'),
   'LaunchShapeLow': 'Sets how hard it pulls from a stop to 20 mph while Firm Launch, Soft Cruise is on.',

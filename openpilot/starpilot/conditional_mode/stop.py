@@ -6,6 +6,7 @@ No Params, IPC, sign recognition, or longitudinal control is owned here.
 
 from __future__ import annotations
 
+from collections import deque
 from dataclasses import dataclass
 import math
 
@@ -26,6 +27,9 @@ MPH_TO_MPS = 0.44704
 MPS_TO_MPH = 1.0 / MPH_TO_MPS
 FROZEN_RAW_STOP_DISTANCE_M = 50.0  # CRUISING_SPEED * PLANNER_TIME.
 STOP_MODEL_RELEASE_MARGIN_M = 4.0  # Existing model-stop off margin.
+MAX_SIDE_ACCEL = 1.0   # m/s^2 the sharpest bend ahead would mean at the current speed
+MIN_RADIUS_M = 150.0
+MAX_MODEL_BRAKE = 1.0  # m/s^2
 
 
 @dataclass(frozen=True)
@@ -63,6 +67,7 @@ class StopFrame:
   standstill_path_extent_m: float | None = None
   longitudinal_stop_active: bool = False
   longitudinal_launch_active: bool = False
+  slowing_needed: bool | None = None
 
 
 @dataclass(frozen=True)
@@ -91,13 +96,69 @@ def _interp(speed_mph: float, low: float, high: float) -> float:
   return float(np.interp(speed_mph, [0.0, 35.0, 45.0], [low, low, high]))
 
 
-class StopLightDetector:
-  """One frozen model-tick filter; missing decisive owner input resets it."""
+def slowing_needed(model: object, speed_mps: float | None) -> bool | None:
+  """Whether the plan slows for a bend, like a roundabout, or the model wants firm braking. None when that can't be told."""
+  try:
+    rates, speeds = tuple(model.orientationRate.z), tuple(model.velocity.x)
+    acceleration = float(model.action.desiredAcceleration)
+  except (AttributeError, TypeError, ValueError, OverflowError):
+    return None
+  if speed_mps is None or len(rates) < 2 or len(rates) != len(speeds) or not all(math.isfinite(x) for x in (speed_mps, acceleration, *rates, *speeds)):
+    return None
+  bend = max(abs(rate) / max(speed, 1.5) for rate, speed in zip(rates, speeds, strict=True))
+  return bend * speed_mps ** 2 > MAX_SIDE_ACCEL or bend > 1.0 / MIN_RADIUS_M or acceleration < -MAX_MODEL_BRAKE
+
+
+class MovingStop:
+  """Tells a slower stretch of plan from a stop.
+
+  The end of the plan stays put on the road when the model is stopping for something. When the model only hesitates, like
+  next to a line of stopped cars in another lane, that point moves ahead with the car. Anything it is wrong about still
+  leaves room for a gentle stop, and a point that holds still counts again within about a second.
+  """
+  WINDOW_S = 2.5
+  MIN_DRIVEN_M = 10.0
+  SHARE = 0.5           # of the distance driven that the point must have moved ahead
+  HOLD_S = 1.0
+  GENTLE_STOP = 1.5     # m/s^2
+  MIN_SPEED_MPS = 4.0
+  MIN_HORIZON_M = FROZEN_RAW_STOP_DISTANCE_M + STOP_MODEL_RELEASE_MARGIN_M
 
   def __init__(self):
     self.reset()
 
   def reset(self) -> None:
+    self.points = deque()  # time, distance driven, where the plan ends on that same scale
+    self.driven = 0.0
+    self.until = -math.inf
+
+  def step(self, now_s: float, dt: float, speed: float, horizon: float, needed: bool | None) -> bool:
+    self.driven += speed * dt
+    self.points.append((now_s, self.driven, self.driven + horizon))
+    while self.points[0][0] < now_s - self.WINDOW_S:
+      self.points.popleft()
+    since, driven, end = self.points[0]
+    driven = self.driven - driven
+    if (now_s - since >= .8 * self.WINDOW_S and driven > self.MIN_DRIVEN_M and
+        self.driven + horizon - end > self.SHARE * driven):
+      self.until = now_s + self.HOLD_S
+    if needed is not False:
+      self.until = -math.inf  # a bend or something firm ahead: the slowing is meant
+    room = speed + speed ** 2 / (2 * self.GENTLE_STOP)
+    return now_s < self.until and speed > self.MIN_SPEED_MPS and horizon > max(room, self.MIN_HORIZON_M)
+
+
+class StopLightDetector:
+  """One frozen model-tick filter; missing decisive owner input resets it."""
+
+  skip_moving_stops = False  # Skip False Stops; plannerd keeps it current
+
+  def __init__(self):
+    self.moving_stop = MovingStop()
+    self.reset()
+
+  def reset(self) -> None:
+    self.moving_stop.reset()
     self.light_filter = FirstOrderFilter(0.0, 0.8, DT_MDL)
     self.lead_clear_filter = FirstOrderFilter(0.0, 0.6, DT_MDL)
     self.light_detected = False
@@ -320,6 +381,14 @@ class StopLightDetector:
     else:
       model_stopping = horizon < max(threshold_m - 2.5, 0.0)
     self.model_detected = model_stopping
+
+    moving = self.moving_stop.step(model_tick, dt, speed, horizon, frame.slowing_needed)
+    if (self.skip_moving_stops and moving and not (lead.present or frame.standstill or forcing_stop or model_stopped) and
+        frame.model_should_stop is not True):
+      self._reset_light()
+      self.committed = self.standstill_committed = False
+      self.commit_clear_since_s = None
+      return StopObservation(False, False, None, False)
 
     relevant = bool(lead.present and distance is not None and distance < threshold_m + 15.0)
     if lead.present:
