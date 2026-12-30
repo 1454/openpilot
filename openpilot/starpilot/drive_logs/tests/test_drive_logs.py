@@ -224,7 +224,7 @@ def test_lost_connection_in_a_cut_minute_resumes_at_the_missing_part(truck, monk
 
   def drop(name):
     if name.endswith('part1of3.rlog.zst'):
-      truck.fail = [OSError('No answer from Google (ReadTimeout)')]
+      truck.fail = [OSError('No answer from Google: it took too long')]
   truck.after = drop
   with pytest.raises(OSError):
     truck.sender().once()
@@ -296,7 +296,7 @@ def test_error_text_never_holds_the_address(monkeypatch):
   def lost(url, **_):
     raise requests.ConnectionError(f'cannot reach {url}')
   monkeypatch.setattr(requests, 'post', lost)
-  with pytest.raises(OSError, match=r'^No answer from Google \(ConnectionError\)$') as caught:
+  with pytest.raises(OSError, match=r'^No answer from Google: the connection dropped$') as caught:
     sender_module.post(URL, 'k', 'n', b'd')
   assert caught.value.__suppress_context__
 
@@ -361,3 +361,13 @@ def test_google_script_takes_only_this_commas_files_once(tmp_path):
     process.kill()
   manifest = json.loads(google_script.MANIFEST)
   assert manifest['oauthScopes'] == ['https://www.googleapis.com/auth/drive.file']
+
+
+def test_says_which_part_of_the_network_failed_without_the_address():
+  import socket
+  import requests
+  lookup = requests.ConnectionError(OSError('pool https://secret', socket.gaierror(-2, 'unknown')))
+  assert sender_module.network_problem(lookup) == 'the address lookup failed'
+  assert sender_module.network_problem(requests.ConnectTimeout('https://secret')) == "couldn't connect"
+  assert sender_module.network_problem(requests.ReadTimeout('https://secret')) == 'it took too long'
+  assert sender_module.network_problem(requests.ConnectionError('https://secret')) == 'the connection dropped'
