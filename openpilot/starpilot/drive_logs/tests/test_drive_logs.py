@@ -134,7 +134,7 @@ def test_copy_keeps_the_diagnosis_and_drops_what_is_private():
   settings = {e.key: bytes(e.value) for e in messages[0][1].initData.params.entries}
   assert settings == {'CoastToLead': b'1', 'GasDragCoeff': b'0.49', 'ConditionalModeConfig': b'{"mode": "cem"}'}
   model = next(m for kind, m in messages if kind == 'modelV2').modelV2
-  assert len(model.position.x) == 33 and not len(model.laneLines) and model.action.desiredAcceleration == -0.5
+  assert len(model.position.x) == len(model.position.y) == 33 and not len(model.laneLines) and model.action.desiredAcceleration == -0.5
   assert next(m for kind, m in messages if kind == 'starpilotCarState').starpilotCarState.isParked
   assert copy.events == [{'mono': 105.0, 'second': 5.0, 'what': ['disengaged']}]
   assert 4.5 < copy.engaged_seconds < 5.1
@@ -265,6 +265,29 @@ def test_loop_waits_after_parking_retries_slower_and_obeys_send_now(truck):
   write_minute(truck.logs, 2)
   turn(100)
   assert len(truck.sent) == 2
+
+
+def test_a_weak_connection_is_tried_again_soon_while_files_get_through(truck):
+  for number in range(4):
+    write_minute(truck.logs, number)
+  now = [0.0]
+  truck.store.send_now.touch()
+  worker, real, tries = truck.sender(), truck.sender().send, []
+
+  def weak(url, key, name, data):
+    tries.append(now[0])
+    if len(tries) % 2:
+      raise OSError('No answer')
+    return real(url, key, name, data)
+  worker.send = weak
+  run(worker, sleep=lambda s: now.__setitem__(0, now[0] + s), monotonic=lambda: now[0], turns=16)
+  assert sum('_seg' in name for name in truck.names) == 4 and now[0] <= 90  # each drop costs 10 s, not longer every time
+  write_minute(truck.logs, 4)
+  tries.clear()
+  worker.send = lambda *_: (tries.append(now[0]), (_ for _ in ()).throw(OSError('No answer')))
+  run(worker, sleep=lambda s: now.__setitem__(0, now[0] + s), monotonic=lambda: now[0], turns=800)
+  gaps = [b - a for a, b in zip(tries, tries[1:], strict=False)]
+  assert gaps[0] <= 15 and gaps == sorted(gaps) and gaps[-1] >= 600
 
 
 def test_error_text_never_holds_the_address(monkeypatch):

@@ -21,6 +21,7 @@ VERSION = 1
 SEGMENT = re.compile(r'([0-9a-f]{8}--[0-9a-z]{10})--(\d{1,5})')
 PARKED_SECONDS = 180   # the truck's own Wi-Fi is gone by then
 IDLE_SECONDS = 60
+RETRY_SECONDS = 10     # after a dropped connection; doubles until a file gets through
 MAX_WAIT_SECONDS = 1800
 TRIES = 3              # for a recording that can't be read
 
@@ -204,24 +205,28 @@ def main() -> None:
 
 
 def run(sender: Sender, *, sleep: Callable[[float], None], monotonic: Callable[[], float], turns: int | None = None) -> None:
-  store, since, wait = sender.store, monotonic(), IDLE_SECONDS
+  store, since, wait, retry = sender.store, monotonic(), IDLE_SECONDS, RETRY_SECONDS
   due = since + PARKED_SECONDS
   while turns is None or turns > 0:
     turns = None if turns is None else turns - 1
     now_wanted = store.send_now.exists()
     if store.enabled() and store.connected() and sender.parked() and (now_wanted or monotonic() >= due):
-      error = ''
+      error, sent = '', sender.progress['files']
       try:
         if not sender.on_wifi():
           state = 'no_wifi'
         else:
           store.send_now.unlink(missing_ok=True)
           sender.once()
-          state, wait = 'idle', IDLE_SECONDS
+          state, wait, retry = 'idle', IDLE_SECONDS, RETRY_SECONDS
       except Stopped:
-        state = 'paused'
+        state, wait = 'paused', IDLE_SECONDS
       except (OSError, Refused) as problem:
-        state, error, wait = 'retrying', str(problem)[:200], min(wait * 2, MAX_WAIT_SECONDS)
+        if isinstance(problem, Refused):
+          retry = max(retry, IDLE_SECONDS)
+        elif sender.progress['files'] > sent:
+          retry = RETRY_SECONDS
+        state, error, wait, retry = 'retrying', str(problem)[:200], retry, min(retry * 2, MAX_WAIT_SECONDS)
       sender.sending = ''
       sender.report(state, error)
       due = monotonic() + wait
