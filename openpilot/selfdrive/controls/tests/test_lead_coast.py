@@ -125,3 +125,10 @@ def test_engine_does_light_slowing_and_brakes_do_the_rest():
   assert [engine.brake(units, 15.0, False) for units in (5, 19, ENGINE_FIRST_ENGAGE, 15, 9, 8, 15)] == [0, 0, 20, 15, 9, 0, 0]
   assert engine.brake(5, 15.0, True) == 5 and engine.brake(5, 3.0, False) == 5  # stopping and walking pace keep the brakes
   assert engine.brake(300, 15.0, False) == 300
+
+
+def test_a_far_car_that_was_no_reason_to_lift_does_not_hold_the_gas_when_it_flickers_out():
+  drive = Drive(40 * MPH, target=0.6)
+  for _ in range(6):
+    assert drive.run(lead(116, 37 * MPH), 0.3) == 0.6
+    assert drive.run(NONE, 0.5) == 0.6

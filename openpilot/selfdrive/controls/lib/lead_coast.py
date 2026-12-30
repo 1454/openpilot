@@ -42,6 +42,7 @@ class LeadCoast:
     self.approach = False
     self.lifting = False
     self.closing = 0.0
+    self.need = 0.0
     self.limit = None
 
   def _observe(self, lead, v_ego: float) -> bool:
@@ -78,6 +79,7 @@ class LeadCoast:
       self.closing = v_ego - self.v_lead
       room = self.distance - (stop_distance + 1.0 + follow_seconds * self.v_lead)
       need = self.closing ** 2 / (2.0 * max(room, MIN_ROOM)) if self.closing > 0.0 else 0.0
+      self.need = need
       if self.closing > LIFT_CLOSING and need > LIFT_ON * coast and self.seen >= LIFT_CONFIRM:
         if not self.lifting:
           self.approach = room > FAR_ROOM
@@ -88,11 +90,11 @@ class LeadCoast:
         want = -coast
         if self.approach and self.seen >= BRAKE_CONFIRM and need > coast:
           want = -min(need, MAX_BRAKE)
-    elif self.lost <= LOST_HOLD and self.closing > LIFT_CLOSING and not lane_change:
-      want = -coast  # it was slower and nobody saw it leave, so stay off the gas for a moment
+    elif self.lost <= LOST_HOLD and self.closing > LIFT_CLOSING and (self.lifting or self.need > LIFT_OFF * coast) and not lane_change:
+      want = -coast  # it was slower, near enough to matter, and nobody saw it leave, so stay off the gas for a moment
     else:
       self.lifting = self.approach = False
-      self.closing = 0.0
+      self.closing = self.need = 0.0
       self.v_lead = self.distance = None
 
     if want is not None and v_ego < MIN_SPEED:
