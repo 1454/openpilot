@@ -6,6 +6,8 @@ from dataclasses import replace
 import math
 
 from openpilot.selfdrive.controls.lib.gas_command import stock_drag_and_area
+from openpilot.selfdrive.controls.lib.launch_shape import (CRUISE_PERCENT_RANGE, DEFAULT_CRUISE_PERCENT, DEFAULT_LAUNCH_ACCEL,
+                                                              LAUNCH_ACCEL_RANGE)
 from openpilot.starpilot.saved_document import commit_exact
 from openpilot.starpilot.saved_source import read_saved
 from openpilot.starpilot.ui.added_controls_links import AddedLinks, NESTED
@@ -27,6 +29,7 @@ TOGGLE_KEYS = (
   "LeadFutureMotion",
   "LeadResponsiveMotion",
   "CoastToLead",
+  "LaunchShape",
   "E2ESlowingAssist",
   "E2ESlowingAcceptedSpeed",
   "LaneChangeFreshSignal",
@@ -35,6 +38,7 @@ TOGGLE_KEYS = (
   "SierraLateral",
   "Gm1500Tune",
 )
+LAUNCH_KEYS = ("LaunchShapeLow", "LaunchShapeHigh")
 NUMERIC_KEYS = (
   "GasTireRadius",
   "CenterToFrontRatio",
@@ -45,9 +49,11 @@ NUMERIC_KEYS = (
   "GasGradeGain",
   "GasGradeUphillCap",
 )
-ADDED_KEYS = frozenset((*TOGGLE_KEYS, *NUMERIC_KEYS))
+ADDED_KEYS = frozenset((*TOGGLE_KEYS, *LAUNCH_KEYS, *NUMERIC_KEYS))
 
 NUMERIC_SPECS = {
+  "LaunchShapeLow": ("0 to 20 mph Pull", 0.1, *LAUNCH_ACCEL_RANGE, "m/s²", 1),
+  "LaunchShapeHigh": ("Pull Above 24 mph", 5.0, *CRUISE_PERCENT_RANGE, "%", 0),
   "GasTireRadius": ("Tire Radius", 0.001, 0.25, 0.60, "m", 3),
   "CenterToFrontRatio": ("Center to Front", 0.01, 0.30, 0.80, "ratio", 2),
   "GasVehicleWeight": ("Weight", 10.0, 2500.0, 15000.0, "lb", 0),
@@ -142,6 +148,10 @@ class AddedControlsFeature:
       return round(area, 2)
     if key == "GasAirDensity":
       return STOCK_AIR_DENSITY
+    if key == "LaunchShapeLow":
+      return DEFAULT_LAUNCH_ACCEL
+    if key == "LaunchShapeHigh":
+      return DEFAULT_CRUISE_PERCENT
     if key == "GasGradeGain":
       return 100.0
     if key == "GasGradeUphillCap":
@@ -194,7 +204,7 @@ class AddedControlsFeature:
             display_num = parsed
           else:
             valid = False
-        elif key in ("GasGradeGain", "GasGradeUphillCap"):
+        elif key in ("GasGradeGain", "GasGradeUphillCap", *LAUNCH_KEYS):
           if low <= parsed <= high:
             display_num = parsed
           else:
@@ -213,6 +223,8 @@ class AddedControlsFeature:
     is_silverado = self._is_silverado()
     cd, area = stock_drag_and_area(is_silverado, wb)
     reasons = {
+      "LaunchShapeLow": "How hard it pulls from a stop to 20 mph, at the same rate all the way. Higher is stronger.",
+      "LaunchShapeHigh": "How hard it pulls from about 24 mph up, as a share of your acceleration profile. Lower is softer.",
       "GasTireRadius": f"Wheel radius in the gas torque command. Default is {_tire_radius(wb, is_silverado):.3f} m.",
       "CenterToFrontRatio": (
         f"Front axle to center of gravity as a fraction of wheelbase ({wb:.2f} m). "
@@ -308,6 +320,16 @@ class AddedControlsFeature:
         ("Lift off the gas early behind a slower car and brake lightly only when there isn't room to coast. "
          "Firm braking stays the same. Light slowing uses the engine before the brakes."),
       ),
+      self._bool_row(
+        "LaunchShape",
+        "Firm Launch, Soft Cruise",
+        True,
+        allowed,
+        ("One steady pull from a stop to 20 mph, then a softer one from about 24 mph up. Off goes back to your acceleration profile. "
+         "Braking and following distance stay the same."),
+      ),
+      self._numeric_row("LaunchShapeLow", allowed),
+      self._numeric_row("LaunchShapeHigh", allowed),
       self._bool_row(
         "LaneChangeFreshSignal",
         "Fresh Lane-Change Signal",

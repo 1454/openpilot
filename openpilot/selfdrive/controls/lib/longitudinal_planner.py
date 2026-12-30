@@ -14,6 +14,8 @@ from openpilot.common.realtime import DT_MDL
 from openpilot.selfdrive.modeld.constants import ModelConstants
 from openpilot.selfdrive.controls.lib.accel_boost import AccelBoost
 from openpilot.selfdrive.controls.lib.added_toggles import AddedToggles
+from openpilot.selfdrive.controls.lib.launch_shape import (CRUISE_PERCENT_KEY, CRUISE_PERCENT_RANGE, DEFAULT_CRUISE_PERCENT, DEFAULT_LAUNCH_ACCEL,
+                                                              LAUNCH_ACCEL_KEY, LAUNCH_ACCEL_RANGE, LAUNCH_KEY, LaunchShape, ceiling as launch_ceiling, straight)
 from openpilot.selfdrive.controls.lib.lead_coast import LeadCoast
 from openpilot.selfdrive.controls.lib.e2e_slowing import E2ESlowingAssist, get_model_lead_speed
 from openpilot.starpilot.longitudinal.encouragement import Encouragement
@@ -133,8 +135,10 @@ class LongitudinalPlanner:
     self.e2e_assist = E2ESlowingAssist(dt)
     self.e2e_assist_active = False
     # plannerd attaches Params; without it these toggles read off.
-    self.added_toggles = AddedToggles((*E2E_TOGGLE_KEYS, LEAD_COAST_KEY), None)
+    self.added_toggles = AddedToggles((*E2E_TOGGLE_KEYS, LEAD_COAST_KEY, LAUNCH_KEY), None, numbers={
+      LAUNCH_ACCEL_KEY: (DEFAULT_LAUNCH_ACCEL, *LAUNCH_ACCEL_RANGE), CRUISE_PERCENT_KEY: (DEFAULT_CRUISE_PERCENT, *CRUISE_PERCENT_RANGE)})
     self.lead_coast = LeadCoast(dt)
+    self.launch_shape = LaunchShape(dt)
     self.plan_a_target = None  # the request before Coast to Lead lowered it
 
     self.v_desired_filter = FirstOrderFilter(init_v, 2.0, self.dt)
@@ -288,6 +292,17 @@ class LongitudinalPlanner:
                            stop_jerk_scale=self.force_stop_plan.jerk_scale, acceleration_change_scale=follow_scale)
     selected_acceleration = selected_profiles.acceleration_max if profile_eligible and selected_profiles is not None else None
     acceleration_cap = self.last_profile.acceleration_max if self.last_profile is not None else None
+    added = self.added_toggles.update(bool(self.CP.openpilotLongitudinalControl))
+    launch_shape = added[LAUNCH_KEY] and profile_eligible and traffic_mode is False
+    straightness = 1.0
+    if launch_shape:
+      straightness = straight(v_ego ** 2 * steer_angle_without_offset * CV.DEG_TO_RAD / (self.CP.steerRatio * self.CP.wheelbase),
+                              steer_angle_without_offset)
+      normal_limit = selected_acceleration
+      if normal_limit is None:
+        normal_limit = min(get_max_accel(v_ego, faster_takeoffs), math.inf if acceleration_cap is None else acceleration_cap)
+      selected_acceleration = launch_ceiling(v_ego, normal_limit, self.added_toggles.number(LAUNCH_ACCEL_KEY),
+                                             self.added_toggles.number(CRUISE_PERCENT_KEY), straightness)
     if selected_acceleration is not None:
       acceleration_cap = selected_acceleration
     preap_acceleration_cap = None
@@ -448,7 +463,6 @@ class LongitudinalPlanner:
     self.last_curve_ceiling_applied = (curve.effective_mps is not None and self.a_cruise < output_a_target_mpc and
                                       (not sm['selfdriveState'].experimentalMode or self.a_cruise < output_a_target_e2e))
     self.output_should_stop = self.force_stop_plan.should_stop or any(should_stop for _, _, should_stop in candidates)
-    added = self.added_toggles.update(bool(self.CP.openpilotLongitudinalControl))
     self.e2e_assist_active = False
     if added[E2E_ASSIST_KEY]:
       model_accel = sm['modelV2'].action.desiredAcceleration
@@ -523,6 +537,23 @@ class LongitudinalPlanner:
       output_a_target, self.output_should_stop = self.ford_stop_approach.sample(
         sm, now_ns=sample_now_ns, drive_id=drive_id, target=float(output_a_target),
         stopping=self.output_should_stop, accel_min=ACCEL_MIN, active=profile_eligible and not reset_state)
+    if launch_shape and selected_acceleration is not None:
+      cs = sm['carState']
+      output_a_target = self.launch_shape.update(
+        eligible=bool(not (reset_state or sm['controlsState'].forceDecel or self.fcw or self.output_should_stop or sm['modelV2'].action.shouldStop) and
+                      self.allow_throttle and not self.e2e_assist_active and self.mpc.solution_status == 0 and
+                      not (self.force_stop_plan.forcing or self.force_stop_plan.approach_distance_m > 0.) and
+                      curve.effective_mps is None and navigation_target is None and
+                      not (coast_plan is not None and (coast_plan.force_decel or coast_plan.pulse_coasting or coast_plan.brake_floor is not None)) and
+                      cs.canValid and not (cs.canTimeout or cs.gasPressed or cs.brakePressed) and
+                      all(getattr(sm, 'valid', {}).get(service, False) is True for service in ('modelV2', 'radarState'))),
+        target=float(output_a_target), previous=float(a_prev), v_ego=float(v_ego),
+        model_accel=float(sm['modelV2'].action.desiredAcceleration), leads=(sm['radarState'].leadOne, sm['radarState'].leadTwo),
+        follow_seconds=float(self.mpc.params[0, 4]),
+        launch_accel=self.added_toggles.number(LAUNCH_ACCEL_KEY), limit=min(selected_acceleration, max(v_cruise - v_ego, 0.)),
+        straightness=straightness)
+    else:
+      self.launch_shape.reset()
     self.plan_a_target = None
     if added[LEAD_COAST_KEY]:
       cs = sm['carState']
