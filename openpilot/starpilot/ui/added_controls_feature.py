@@ -29,6 +29,7 @@ TOGGLE_KEYS = (
   "LeadFutureMotion",
   "LeadResponsiveMotion",
   "CoastToLead",
+  "SkipFalseStops",
   "LaunchShape",
   "E2ESlowingAssist",
   "E2ESlowingAcceptedSpeed",
@@ -322,6 +323,14 @@ class AddedControlsFeature:
         allowed,
         ("Lift off the gas early behind a slower car and brake lightly only when there isn't room to coast. "
          "Firm braking stays the same. Light slowing uses the engine before the brakes."),
+      ),
+      self._bool_row(
+        "SkipFalseStops",
+        "Skip False Stops",
+        True,
+        allowed,
+        ("Keep going when the driving model only hesitates, like next to stopped cars in another lane. A stopping point that keeps moving "
+         "ahead no longer counts as a stop. Signs, bends, cars ahead and close stops work as before. A light can count up to a second later."),
       ),
       self._bool_row(
         "LaunchShape",
