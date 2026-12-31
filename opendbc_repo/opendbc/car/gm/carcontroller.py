@@ -42,6 +42,7 @@ from opendbc.car.gm.values import malibu_hybrid_profile, is_volt_sdgm_accepted_e
 from opendbc.car.gm.bolt_cc import BoltCcOwner, BoltCcProfile, auxiliary_messages
 from opendbc.car.gm.volt_cc_pedal import VoltCcPedalCommand
 from opendbc.car.gm.long_tune import acc_tune_limits
+from opendbc.car.gm.stop_hold_test import StopHoldTest
 from openpilot.selfdrive.controls.lib.gas_command import (
   grade_settings,
   limit_grade_feedforward,
@@ -314,6 +315,9 @@ class CarController(CarControllerBase):
     self.truck_tuning_input = None
     self.gm_acc_tune_input = None
     self.gm_acc_tune = False
+    self.stop_hold_input = None
+    self.stop_hold = StopHoldTest() if CP.carFingerprint == CAR.CHEVROLET_SILVERADO else None
+    self.stop_hold_resume = self.stop_hold_gas = False
     self.gm1500_tune_input = None
     self.gm1500_tune = False
     self.engine_first_input = None
@@ -631,6 +635,9 @@ class CarController(CarControllerBase):
       self.gas_model = self.gas_model_input.update(now_nanos)
     if self.gm1500_tune_input is not None:
       self.gm1500_tune = bool(self.gm1500_tune_input.update(now_nanos))
+    if self.stop_hold is not None and self.stop_hold_input is not None:
+      self.stop_hold_resume |= CS.cruise_buttons == CruiseButtons.RES_ACCEL  # a short press can fall between two commands
+      self.stop_hold_gas |= CS.out.gasPressed
     if self.engine_first is not None:
       self.engine_first.enabled = bool(self.engine_first_input is not None and self.engine_first_input.update(now_nanos))
     if self.frame % 4 == 0:
@@ -1290,18 +1297,30 @@ class CarController(CarControllerBase):
           acc_engaged = False
         if is_volt_sdgm_accepted_envelope(self.CP):
           self.apply_gas = min(self.apply_gas, self.params.MAX_GAS)
+        brake_full_stop = at_full_stop
+        if self.stop_hold is not None and self.stop_hold_input is not None and self.ordinary_camera_long and not self.ordinary_camera_removed:
+          locked = CS.stop_hold_locked
+          self.stop_hold.update(self.stop_hold_input.update(now_nanos), long_active=CC.longActive, full_stop=at_full_stop,
+                                standstill=CS.out.standstill, locked=locked, resume=self.stop_hold_resume,
+                                gas=self.stop_hold_gas, brake=CS.out.brakePressed, fault=CS.out.accFaulted,
+                                pitch=CC.orientationNED[1] if len(CC.orientationNED) == 3 else None, now_ns=now_nanos)
+          self.stop_hold_resume = self.stop_hold_gas = False
+          CS.stop_hold_waiting = self.stop_hold.waiting
+          self.apply_gas, self.apply_brake, at_full_stop, brake_full_stop = self.stop_hold.commands(
+            self.apply_gas, self.apply_brake, at_full_stop, inactive_gas=self.params.INACTIVE_REGEN,
+            standstill=CS.out.standstill, locked=locked)
         if hold_brake is None:
           can_sends.append(gmcan.create_gas_regen_command(self.packer_pt, CanBus.POWERTRAIN, self.apply_gas, idx, acc_engaged, at_full_stop))
         else:
           self.apply_brake = hold_brake
-          at_full_stop = CS.out.cruiseState.standstill
+          brake_full_stop = CS.out.cruiseState.standstill
           near_stop = CS.out.vEgo < self.params.NEAR_STOP_BRAKE_PHASE
           if self.volt_ascm_long and self.camera_pedal_profile is None:
             # Retain the inactive gas/regen cadence while friction owns the hold.
             can_sends.append(gmcan.create_gas_regen_command(
               self.packer_pt, CanBus.POWERTRAIN, self.params.INACTIVE_REGEN, idx, False, False))
         can_sends.append(gmcan.create_friction_brake_command(self.packer_ch, friction_brake_bus, self.apply_brake,
-                                                             idx, CC.enabled, near_stop, at_full_stop, self.CP,
+                                                             idx, CC.enabled, near_stop, brake_full_stop, self.CP,
                                                              auto_hold=hold_brake is not None or one_pedal_braking))
         if volt_launch:
           pedal_command = gmcan.create_volt_ascm_launch(idx)

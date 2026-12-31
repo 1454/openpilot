@@ -133,6 +133,8 @@ class CarState(CarStateBase):
     self.volt_cc_pedal_profile = volt_cc_pedal_profile(CP)
     self.volt_cc_pedal_sources = ()
     self.conventional_pedal_sources = ()
+    self.stop_hold_waiting = False  # set by the controller during a Stop Hold Test stop
+    self.stop_hold_locked = False
     no_acc_pedal_cancel = (is_bolt_present_no_acc_pedal_profile(CP) or is_bolt_present_no_acc_pedal_profile(CP, stock_only=True) or
                           CP.carFingerprint in NO_ACC_BOLT_CAR and is_bolt_pedal_removed_profile(CP))
     self.conventional_cancel_credit = CancelCredit(neutral_interval_ns=100_000_000, allow_non_acc_neutral=True) if no_acc_pedal_cancel else CancelCredit()
@@ -648,7 +650,8 @@ class CarState(CarStateBase):
     if volt_camera_removed:
       # A missing camera can leave the ECU faulted; that is not engaged cruise.
       ret.cruiseState.enabled &= pt_cp.vl["AcceleratorPedal2"]["CruiseState"] != AccState.FAULTED
-    ret.cruiseState.standstill = pt_cp.vl["AcceleratorPedal2"]["CruiseState"] == AccState.STANDSTILL
+    self.stop_hold_locked = pt_cp.vl["AcceleratorPedal2"]["CruiseState"] == AccState.STANDSTILL
+    ret.cruiseState.standstill = self.stop_hold_locked or (self.stop_hold_waiting and ret.cruiseState.enabled and not ret.accFaulted)
     if self.flashed_volt_profile:
       # There is no stock cruise/ACC controller. Preserve the actual EBCM fault.
       ret.accFaulted = friction_unavailable

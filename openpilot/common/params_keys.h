@@ -103,6 +103,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"CoastToLead", {PERSISTENT, BOOL, "0"}},
     {"SkipFalseStops", {PERSISTENT, BOOL, "1"}},
     {"ResumeClearsStop", {PERSISTENT, BOOL, "1"}},
+    {"StopHoldTest", {PERSISTENT, BOOL, "0"}},
     {"LaunchShape", {PERSISTENT, BOOL, "1"}},
     {"LaunchShapeLow", {PERSISTENT, FLOAT, "1.8"}},
     {"LaunchShapeHigh", {PERSISTENT, FLOAT, "70"}},

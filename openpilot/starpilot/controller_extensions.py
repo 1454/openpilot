@@ -48,6 +48,9 @@ def configure_controller(CI, params):
     if cp.carFingerprint in (CAR.CHEVROLET_SILVERADO, CAR.CHEVROLET_SILVERADO_CC):
       from openpilot.starpilot.car.gm.tune_preferences import Gm1500TunePreference
       controller.gm1500_tune_input = Gm1500TunePreference(cp, params)
+    if cp.carFingerprint == CAR.CHEVROLET_SILVERADO:
+      from openpilot.starpilot.car.gm.tune_preferences import StopHoldTestPreference
+      controller.stop_hold_input = StopHoldTestPreference(params)
     pedal = camera_acc_pedal_profile(cp) or volt_cc_pedal_profile(cp)
     if (is_bolt_euv_longitudinal(cp) or is_volt_longitudinal(cp) or suburban_stopping_decel_rate(cp) is not None or
         pedal is not None and pedal.longitudinal):
