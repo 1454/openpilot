@@ -82,11 +82,14 @@ class AddedLinks:
       return "Driving Modes on Automatic or Chill"
     if key == "LaneChangeFreshSignal" and self._lane_changes_off():
       return "Allow lane changes"
-    if key == "HighwaySpeedLimitLockout":
+    if key in ("HighwaySpeedLimitLockout", "IgnoreLowCameraLimits"):
       if not self._on("SpeedLimitController"):
         return "Speed Limit Controller"
-      if b"Vision" not in [self._raw(source) or default for source, default in SOURCES]:
+      sources = [self._raw(source) or default for source, default in SOURCES]
+      if b"Vision" not in sources:
         return "Vision as a Speed Limit Controller source"
+      if key == "IgnoreLowCameraLimits" and not {b"Maps", b"Map Data", b"Highest", b"Lowest"} & set(sources):
+        return "Maps as a Speed Limit Controller source"
     if key in GM1500_REPLACES and self._gm1500_gas_map():
       return "GM1500 Long and Lat Tune off"
     if key in ("GasGradeGain", "GasGradeUphillCap") and self._raw("LongPitch") == b"0":

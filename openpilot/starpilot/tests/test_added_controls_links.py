@@ -22,6 +22,7 @@ TRUCK = SimpleNamespace(carFingerprint="CHEVROLET_SILVERADO", networkLocation="f
 STOCK_E2E = json.dumps({"mode": "stock"})
 AUTOMATIC = json.dumps({"mode": "conditional_experimental"})
 LANES_OFF = json.dumps({"version": 1, "enabled": False, "minimumSpeedMps": 9.0, "onePerSignal": True})
+NO_MAPS = {"SpeedLimitController": "1", "SLCPriority1": "Vision", "SLCPriority2": "Dashboard", "SLCPriority3": "Off"}
 NO_VISION = {"SpeedLimitController": "1", "SLCPriority1": "Dashboard", "SLCPriority2": "Map Data", "SLCPriority3": "Off"}
 
 # setting, saved settings that block it, what the menu says, saved settings that free it
@@ -37,6 +38,9 @@ LINKS = (
   ("LaneChangeFreshSignal", {"LaneChangePreferences": LANES_OFF}, "Needs Allow lane changes.", {}),
   ("HighwaySpeedLimitLockout", {}, "Needs Speed Limit Controller.", {"SpeedLimitController": "1"}),
   ("HighwaySpeedLimitLockout", NO_VISION, "Needs Vision as a Speed Limit Controller source.", NO_VISION | {"SLCPriority3": "Vision"}),
+  ("IgnoreLowCameraLimits", {}, "Needs Speed Limit Controller.", {"SpeedLimitController": "1"}),
+  ("IgnoreLowCameraLimits", NO_VISION, "Needs Vision as a Speed Limit Controller source.", NO_VISION | {"SLCPriority3": "Vision"}),
+  ("IgnoreLowCameraLimits", NO_MAPS, "Needs Maps as a Speed Limit Controller source.", NO_MAPS | {"SLCPriority2": "Maps"}),
   *((key, {"Gm1500Tune": "1"}, "Not used while GM1500 Long and Lat Tune is on.", {}) for key in
     ("GasTireRadius", "GasDragCoeff", "GasFrontalArea", "GasAirDensity", "GasGradeGain", "GasGradeUphillCap")),
   ("GasGradeGain", {"LongPitch": "0"}, "Needs Grade Compensation.", {"LongPitch": "1"}),

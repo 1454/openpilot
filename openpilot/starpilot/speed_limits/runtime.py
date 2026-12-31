@@ -158,6 +158,7 @@ class Runtime:
     self._last_vision_frame = 0
     self._last_vision_eof_boot = 0
     self._last_vision_episode = 0
+    self._ignored_camera_mps: float | None = None
     self.last_ui_sequence = -1
     self.last_cruise_event = -1
     self.last_cruise_producer: str | None = None
@@ -384,6 +385,26 @@ class Runtime:
     # Vision still requires its independent source-specific qualification.
     return values
 
+  def _ignore_low_camera(self, observations: dict[sel.Source, acc.Observation]) -> dict[sel.Source, acc.Observation]:
+    """Drop a camera reading 20 mph or more below the map's current limit; the limit in use stays as it is.
+
+    A dropped reading stays dropped while the camera still reports it, so a short map gap cannot let it in.
+    Without a map limit there is nothing to compare, and the highway lockout still asks about a low reading.
+    The 10 mph map preference in select_limit cannot do this: the newest number holds the offer, so that rule only
+    compares numbers that arrive together, and a sign read after the map limit was already in use would win.
+    """
+    camera = observations[sel.Source.VISION]
+    if not (self.settings.enabled and self.settings.ignore_low_camera) or camera.kind is not acc.ObservationKind.VALID or camera.candidate is None:
+      self._ignored_camera_mps = None
+      return observations
+    speed_mps, road = camera.candidate.speed_mps, observations[sel.Source.MAP]
+    if self._maps_selected and road.kind is acc.ObservationKind.VALID and road.candidate is not None:
+      low = road.candidate.speed_mps - speed_mps >= sel.VISION_MAP_IGNORE_DELTA_MPS - lockout.TOLERANCE_MPS
+    else:
+      low = self._ignored_camera_mps == speed_mps
+    self._ignored_camera_mps = speed_mps if low else None
+    return {**observations, sel.Source.VISION: acc.Observation(acc.ObservationKind.STALE)} if low else observations
+
   def _offer_policy(self, observations: dict[sel.Source, acc.Observation]) -> sel.SelectionPolicy:
     """The source with the newest number holds the offer; a source going quiet hands nothing over."""
     policy = self.settings.selection
@@ -465,7 +486,7 @@ class Runtime:
            if ego_valid else sd.SpeedPair(sd.DomainStatus.STALE if sm.logMonoTime.get("carState", 0) else sd.DomainStatus.UNKNOWN))
     host = comp.HostState(bool(CP.openpilotLongitudinalControl), host_long, bool(selfdrive.enabled and selfdrive_fresh),
                           bool(controls.forceDecel) if controls_fresh else True, selected, selected_cluster)
-    observations = self._observations(sm, CP, now_ns, now_boot_ns)
+    observations = self._ignore_low_camera(self._observations(sm, CP, now_ns, now_boot_ns))
     policy = self._offer_policy(observations)
     wheel_enabled = (self.settings.wheel_override and not CP.pcmCruise and car_fresh and car_state.canValid and
                      V_CRUISE_MIN <= selected <= V_CRUISE_MAX and selected_cluster == selected and

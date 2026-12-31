@@ -70,6 +70,7 @@
   "HighwaySmoothingLevel",
   "HighwaySpeedLimitLockout",
   "IgnoreIgnitionLine",
+  "IgnoreLowCameraLimits",
   "IsMetric",
   "IsRhdDetected",
   "KeepScreenOnGpuLoading",

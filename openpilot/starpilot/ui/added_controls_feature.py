@@ -38,6 +38,7 @@ TOGGLE_KEYS = (
   "LaneChangeFreshSignal",
   "RoadEdgeLaneAssist",
   "HighwaySpeedLimitLockout",
+  "IgnoreLowCameraLimits",
   "SierraLateral",
   "Gm1500Tune",
 )
@@ -382,6 +383,14 @@ class AddedControlsFeature:
         allowed,
         ("At 65 or higher, a camera limit of 45 or lower waits for your OK. Tap + to accept or - to refuse. "
          "It lets go when you brake or cancel at 45 mph or less."),
+      ),
+      self._bool_row(
+        "IgnoreLowCameraLimits",
+        "Ignore Low Camera Limits",
+        True,
+        allowed,
+        ("Ignores a camera limit 20 mph or more below the map limit and keeps the limit in use, without asking. A real low sign, like a work zone, is "
+         "ignored too, so slow down yourself. With no map limit for the road, Highway Speed Limit Lockout still asks."),
       ),
       self._bool_row(
         "SierraLateral",
