@@ -240,6 +240,25 @@ class TestMapSnapshotOperationOwner(unittest.TestCase):
     with patch.object(ops.subprocess, 'run', return_value=completed):
       self.assertEqual(ops._catalog()[0]['unavailable'], 'too_large')
 
+  def test_failure_reports_the_providers_own_error(self):
+    def failing(stderr):
+      return [sys.executable, '-c', f'import sys; sys.stderr.write({stderr!r}); sys.exit(2)']
+    line = '2026/12/30 20:17:00 ERROR managed snapshot preparation failed error="tile path/bounds mismatch: 32/-76/32.0"\n'
+    for stderr, detail in (('2026/12/30 INFO build\n' + line, 'tile path/bounds mismatch: 32/-76/32.0'),
+                           ('2026/12/30 20:17:00 ERROR failed error="' + 'x\x1b\u2028' * 300 + '"\n', None),
+                           ('', 'The map software stopped without an error message (exit code 2)')):
+      with self.subTest(stderr=stderr[:40]), patch.object(ops, '_guarded_go_command', lambda *args: failing(stderr)):
+        owner = self.owner(None)
+        owner._execute = owner._run_go
+        owner.start(start_request())
+        failed = self.await_terminal(owner)
+        self.assertEqual((failed['state'], failed['errorCode'], failed['selectedGeneration']), ('failed', 'process_failed', ''))
+        if stderr.count('x') > 100:
+          self.assertLessEqual(len(failed['errorDetail']), ops.MAX_ERROR_DETAIL)
+          self.assertTrue(failed['errorDetail'].isprintable())
+        else:
+          self.assertEqual(failed['errorDetail'], detail)
+
   def test_catalog_reports_distinct_failures(self):
     for error, code in ((subprocess.TimeoutExpired('mapd', 5), 'catalog_timeout'),
                         (PermissionError(), 'catalog_launch_failed'),

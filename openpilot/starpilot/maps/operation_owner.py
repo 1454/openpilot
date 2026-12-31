@@ -34,6 +34,7 @@ SOCKET_PATH = starpilot_storage_root() / 'maps/operations.sock'
 MAX_REQUEST = 4096
 MAX_STATUS = 4096
 MAX_CATALOG = 65536
+MAX_ERROR_DETAIL = 200
 MAX_REGION_GROUPS = 1024
 MAX_TRANSFER_BYTES = 8 * 1024**3
 MAX_NEW_DISK_BYTES = 16 * 1024**3
@@ -54,10 +55,11 @@ class MapOperationUnavailable(RuntimeError):
 
 
 class OperationError(Exception):
-  def __init__(self, code: str):
+  def __init__(self, code: str, detail: str | None = None):
     if code not in ERROR_CODES:
       code = 'unavailable'
     self.code = code
+    self.detail = detail
     super().__init__(code)
 
 
@@ -317,6 +319,18 @@ def _package_identity() -> tuple:
     raise OperationError('package_unavailable') from error
 
 
+def _failure_detail(stderr: bytes, code: int) -> str:
+  """The provider's own last error, bounded and printable, for display only."""
+  for line in reversed(stderr.decode('utf-8', 'replace').splitlines()):
+    _, found, message = line.partition(' ERROR ')
+    if found:
+      message = message.partition(' error=')[2] or message
+      message = ''.join(c if ' ' <= c <= '~' else ' ' for c in message).strip().strip('"')
+      if message:
+        return message[:MAX_ERROR_DETAIL]
+  return f'The map software stopped without an error message (exit code {code})'
+
+
 def _guarded_go_command(binary: Path, args: list[str]) -> list[str]:
   guard = '; '.join(("import ctypes,os,signal,sys", "rc=ctypes.CDLL(None).prctl(1,signal.SIGKILL,0,0,0)",
                      "rc==0 or sys.exit(125)", "os.getppid()==int(sys.argv[1]) or sys.exit(125)",
@@ -376,7 +390,7 @@ class MapSnapshotOperationOwner:
     return {'schemaVersion': 1, 'ownerSession': self._session, 'operationId': None, 'state': state,
             'regionToken': None, 'bounds': None, 'completedGroups': 0, 'totalGroups': 0,
             'transferredBytes': 0, 'transferBudgetBytes': 0, 'preparedGeneration': None,
-            'selectedGeneration': '', 'errorCode': None, 'selectedForNextShadowStart': False}
+            'selectedGeneration': '', 'errorCode': None, 'errorDetail': None, 'selectedForNextShadowStart': False}
 
   def _persist(self) -> None:
     if self.marker is None:
@@ -652,7 +666,7 @@ class MapSnapshotOperationOwner:
           raise OperationError('process_failed')
         selector.register(child.stdout, selectors.EVENT_READ)
         selector.register(child.stderr, selectors.EVENT_READ)
-        stderr_size = 0
+        stderr = bytearray()
         stopped_at = None
         exited_at = None
         while selector.get_map() or child.poll() is None:
@@ -675,8 +689,8 @@ class MapSnapshotOperationOwner:
             if not chunk:
               selector.unregister(key.fileobj)
             elif key.fileobj is child.stderr:
-              stderr_size += len(chunk)
-              if stderr_size > 64 * 1024:
+              stderr.extend(chunk)
+              if len(stderr) > 64 * 1024:
                 raise OperationError('process_failed')
             else:
               output.extend(chunk)
@@ -712,7 +726,7 @@ class MapSnapshotOperationOwner:
           self._child = None
     if code != 0 or not lines:
       raise OperationError('canceled' if self._cancel.is_set() else
-                           'not_parked' if not self._parked() else 'process_failed')
+                           'not_parked' if not self._parked() else 'process_failed', _failure_detail(bytes(stderr), code))
     final = lines[-1]
     expected_phase = 'prepared' if mode == '--snapshot-managed-prepare' else 'selected'
     generation = final.get('generation')
@@ -774,7 +788,7 @@ class MapSnapshotOperationOwner:
         raise OperationError('selection_changed')
       self._selected_info(prepared)
       with self._lock:
-        self._status.update(state='completed', selectedGeneration=prepared, errorCode=None)
+        self._status.update(state='completed', selectedGeneration=prepared, errorCode=None, errorDetail=None)
         self._persist()
     except Exception as error:
       code = error.code if isinstance(error, OperationError) else 'process_failed'
@@ -792,7 +806,8 @@ class MapSnapshotOperationOwner:
         if selected is not None and selected != expected and code == 'process_failed':
           code = 'selection_changed'
       with self._lock:
-        self._status.update(state=state, errorCode=code, selectedGeneration=selected or '')
+        self._status.update(state=state, errorCode=code, selectedGeneration=selected or '',
+                            errorDetail=getattr(error, 'detail', None) if code == 'process_failed' else None)
         self._persist()
 
   def dispatch(self, request: dict) -> dict:

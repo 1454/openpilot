@@ -288,9 +288,9 @@ func inspectSnapshotTiles(root string, overlap float64, expected []string) ([]Sn
 		digestBytes := sha256.Sum256(data)
 		digest := hex.EncodeToString(digestBytes[:])
 		size := int64(len(data))
-		tile := ReadOffline(data)
-		if !tile.Loaded {
-			return nil, fmt.Errorf("invalid tile: %s", rel)
+		tile, err := decodeOffline(data)
+		if err != nil {
+			return nil, fmt.Errorf("invalid tile %s: %w", rel, err)
 		}
 		parts := strings.Split(filepath.Base(rel), "_")
 		if len(parts) != 4 {
@@ -308,7 +308,8 @@ func inspectSnapshotTiles(root string, overlap float64, expected []string) ([]Sn
 		a, b, c, d := coords[0], coords[1], coords[2], coords[3]
 		actual := tile.Box()
 		if actual.MinPos.Lat() != a || actual.MinPos.Lon() != b || actual.MaxPos.Lat() != c || actual.MaxPos.Lon() != d || tile.Overlap() != overlap {
-			return nil, fmt.Errorf("tile path/bounds mismatch: %s", rel)
+			return nil, fmt.Errorf("tile path/bounds mismatch: %s has %v,%v to %v,%v overlap %v, want overlap %v", rel,
+				actual.MinPos.Lat(), actual.MinPos.Lon(), actual.MaxPos.Lat(), actual.MaxPos.Lon(), tile.Overlap(), overlap)
 		}
 		tiles = append(tiles, SnapshotTile{Path: rel, Size: size, SHA256: digest, Empty: tile.Ways.Len() == 0})
 	}

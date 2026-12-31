@@ -3,6 +3,7 @@ package maps
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"math"
@@ -27,48 +28,50 @@ const maxTurnTagBytes = 256
 const maxTurnSlotBytes = 64
 
 func ReadOffline(data []uint8) Offline {
+	o, err := decodeOffline(data)
+	if err != nil {
+		slog.Warn("could not read offline message", "error", err)
+	}
+	return o
+}
+
+// decodeOffline names the first thing wrong with a tile, so a rejected
+// download can say why.
+func decodeOffline(data []uint8) (Offline, error) {
 	if len(data) > maxOfflinePackedBytes {
-		return Offline{}
+		return Offline{}, fmt.Errorf("packed size %d exceeds limit", len(data))
 	}
 	decoder := capnp.NewPackedDecoder(bytes.NewReader(data))
 	decoder.MaxMessageSize = maxOfflineMessageBytes
 	msg, err := decoder.Decode()
 	if err != nil {
-		slog.Warn("could not unmarshal offline data", "error", err)
-		return Offline{}
+		return Offline{}, fmt.Errorf("unpack: %w", err)
 	}
 	if _, err := decoder.Decode(); !errors.Is(err, io.EOF) {
-		slog.Warn("could not read offline message", "reason", "trailing packed data", "error", err)
-		return Offline{}
+		return Offline{}, fmt.Errorf("trailing packed data: %v", err)
 	}
 	// Validation touches every field, sometimes through repeated pointers.
 	// Keep this phase finite and separate from the decoded-size ceiling.
 	msg.ResetReadLimit(maxOfflineValidationTraversalBytes)
 	offlineMaps, err := offline.ReadRootOffline(msg)
 	if err != nil {
-		slog.Warn("could not read offline message", "error", err)
-		return Offline{Loaded: false}
+		return Offline{}, fmt.Errorf("root: %w", err)
 	}
 	if !offlineMaps.IsValid() {
-		slog.Warn("could not read offline message", "reason", "root is not a struct")
-		return Offline{Loaded: false}
+		return Offline{}, errors.New("root is not a struct")
 	}
 	if !validOfflineBounds(offlineMaps) {
-		slog.Warn("could not read offline message", "reason", "invalid geographic bounds")
-		return Offline{Loaded: false}
+		return Offline{}, errors.New("invalid geographic bounds")
 	}
 	ways, err := offlineMaps.Ways()
 	if err != nil {
-		slog.Warn("Could not read ways from offline maps", "error", err)
-		return Offline{Loaded: false}
+		return Offline{}, fmt.Errorf("ways: %w", err)
 	}
 	if !ways.IsValid() {
-		slog.Warn("could not read offline message", "reason", "ways is not a list")
-		return Offline{Loaded: false}
+		return Offline{}, errors.New("ways is not a list")
 	}
-	if !validOfflineWays(ways) {
-		slog.Warn("could not read offline message", "reason", "invalid nested way data")
-		return Offline{}
+	if err := checkOfflineWays(ways); err != nil {
+		return Offline{}, err
 	}
 	for i := 0; i < ways.Len(); i++ {
 		way := ways.At(i)
@@ -87,7 +90,7 @@ func ReadOffline(data []uint8) Offline {
 	o := Offline{offline: offlineMaps, waysRaw: ways, Loaded: true}
 	o.Ways.Init(o._wayAt, ways.Len())
 	o.buildWayIndexes()
-	return o
+	return o, nil
 }
 
 func validCoordinate(lat, lon float64) bool {
@@ -185,42 +188,58 @@ func ReadTurnLanes(way offline.Way) (TurnLaneTags, bool) {
 	return tags, true
 }
 
-func validOfflineWays(ways offline.Way_List) bool {
+func checkOfflineWays(ways offline.Way_List) error {
 	for i := 0; i < ways.Len(); i++ {
-		way := ways.At(i)
-		waySize := capnp.Struct(way).Size()
-		// The original road fields through ID occupy 80 data bytes and four
-		// pointers (name, ref, nodes, hazard). Conditional text pointers were
-		// appended later and must remain optional for older offline tiles.
-		if !way.IsValid() || waySize.DataSize < 80 || waySize.PointerCount < 4 ||
-			way.Id() <= 0 || way.HighwayClass() > offline.HighwayClass_livingStreet ||
-			!validSpeed(way.MaxSpeed()) || !validSpeed(way.MaxSpeedForward()) ||
-			!validSpeed(way.MaxSpeedBackward()) || !validSpeed(way.AdvisorySpeed()) {
-			return false
-		}
-		minLat, maxLat, minLon, maxLon := way.MinLat(), way.MaxLat(), way.MinLon(), way.MaxLon()
-		if !validCoordinate(minLat, minLon) || !validCoordinate(maxLat, maxLon) || minLat > maxLat || minLon > maxLon {
-			return false
-		}
-		if !validTextFields(capnp.Struct(way), 0, 1, 3, 4, 5, 6, 7) {
-			return false
-		}
-		nodes, err := way.Nodes()
-		if err != nil || !nodes.IsValid() || nodes.Len() < 2 {
-			return false
-		}
-		for j := 0; j < nodes.Len(); j++ {
-			node := nodes.At(j)
-			if !node.IsValid() || capnp.Struct(node).Size().DataSize < 16 {
-				return false
-			}
-			lat, lon := node.Latitude(), node.Longitude()
-			if !validCoordinate(lat, lon) || lat < minLat || lat > maxLat || lon < minLon || lon > maxLon {
-				return false
-			}
+		if reason := offlineWayFault(ways.At(i)); reason != "" {
+			return fmt.Errorf("way %d of %d (id %d): %s", i+1, ways.Len(), ways.At(i).Id(), reason)
 		}
 	}
-	return true
+	return nil
+}
+
+func offlineWayFault(way offline.Way) string {
+	waySize := capnp.Struct(way).Size()
+	// The original road fields through ID occupy 80 data bytes and four
+	// pointers (name, ref, nodes, hazard). Conditional text pointers were
+	// appended later and must remain optional for older offline tiles.
+	if !way.IsValid() || waySize.DataSize < 80 || waySize.PointerCount < 4 {
+		return fmt.Sprintf("old or malformed record (%d data bytes, %d pointers)", waySize.DataSize, waySize.PointerCount)
+	}
+	if way.Id() <= 0 {
+		return "no road id"
+	}
+	if way.HighwayClass() > offline.HighwayClass_livingStreet {
+		return fmt.Sprintf("unknown road class %d", way.HighwayClass())
+	}
+	if !validSpeed(way.MaxSpeed()) || !validSpeed(way.MaxSpeedForward()) ||
+		!validSpeed(way.MaxSpeedBackward()) || !validSpeed(way.AdvisorySpeed()) {
+		return "invalid speed"
+	}
+	minLat, maxLat, minLon, maxLon := way.MinLat(), way.MaxLat(), way.MinLon(), way.MaxLon()
+	if !validCoordinate(minLat, minLon) || !validCoordinate(maxLat, maxLon) || minLat > maxLat || minLon > maxLon {
+		return "invalid extent"
+	}
+	if !validTextFields(capnp.Struct(way), 0, 1, 3, 4, 5, 6, 7) {
+		return "invalid text"
+	}
+	nodes, err := way.Nodes()
+	if err != nil {
+		return "unreadable points: " + err.Error()
+	}
+	if !nodes.IsValid() || nodes.Len() < 2 {
+		return "fewer than two points"
+	}
+	for j := 0; j < nodes.Len(); j++ {
+		node := nodes.At(j)
+		if !node.IsValid() || capnp.Struct(node).Size().DataSize < 16 {
+			return "malformed point"
+		}
+		lat, lon := node.Latitude(), node.Longitude()
+		if !validCoordinate(lat, lon) || lat < minLat || lat > maxLat || lon < minLon || lon > maxLon {
+			return "point outside its road"
+		}
+	}
+	return ""
 }
 
 func validOfflineBounds(tile offline.Offline) bool {

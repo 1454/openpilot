@@ -74,7 +74,8 @@ export function validOperation(value) {
     integer(value.completedGroups) && integer(value.totalGroups) && value.completedGroups <= value.totalGroups &&
     integer(value.transferredBytes) && integer(value.transferBudgetBytes) &&
     nullableText(value.preparedGeneration) && GENERATION.test(value.selectedGeneration ?? "!") &&
-    nullableText(value.errorCode) && typeof value.selectedForNextShadowStart === "boolean" &&
+    nullableText(value.errorCode) &&
+    (value.errorDetail == null || typeof value.errorDetail === "string" && value.errorDetail.length <= 200) && typeof value.selectedForNextShadowStart === "boolean" &&
     (value.selectedSnapshot == null || validSnapshot(value.selectedSnapshot, value.selectedGeneration)) &&
     (!value.selectedForNextShadowStart || value.state === "completed" && validSnapshot(value.selectedSnapshot, value.selectedGeneration))
 }
@@ -365,6 +366,7 @@ export const MapOperationsPanel = {
           <GxNotice tone="danger" title="OpenStreetMap maps error" v-if="needsSupport">
             <p v-if="error && !(setup?.packageReady && error === 'Offline map package is unavailable on this device.')">{{ error }}</p>
             <p v-if="operation?.errorCode">{{ errorLabel(operation.errorCode) }} ({{ operation.errorCode }}).</p>
+            <p v-if="operation?.errorDetail">{{ operation.errorDetail }}</p>
             <p>{{ packageDetail }}</p>
             <p v-if="setup?.packageReady === false">Check for a device software update, then try again. Your saved map selection is retained.</p>
             <dl class="gx-details">
