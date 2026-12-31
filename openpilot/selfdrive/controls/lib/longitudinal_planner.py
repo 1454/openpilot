@@ -69,6 +69,7 @@ E2E_ACCEPTED_SPEED_KEY = "E2ESlowingAcceptedSpeed"
 E2E_TOGGLE_KEYS = (E2E_ASSIST_KEY, E2E_ACCEPTED_SPEED_KEY)
 LEAD_COAST_KEY = "CoastToLead"
 FALSE_STOP_KEY = "SkipFalseStops"
+RESUME_STOP_KEY = "ResumeClearsStop"
 
 A_CRUISE_MAX_VALS = np.array([1.6, 1.2, 0.8, 0.6])
 A_CRUISE_MAX_BP = np.array([0., 10.0, 25., 40.])
@@ -199,7 +200,7 @@ class LongitudinalPlanner:
     self.e2e_assist = E2ESlowingAssist(dt)
     self.e2e_assist_active = False
     # plannerd attaches Params; without it these toggles read off.
-    self.added_toggles = AddedToggles((*E2E_TOGGLE_KEYS, LEAD_COAST_KEY, LAUNCH_KEY, FALSE_STOP_KEY), None, numbers={
+    self.added_toggles = AddedToggles((*E2E_TOGGLE_KEYS, LEAD_COAST_KEY, LAUNCH_KEY, FALSE_STOP_KEY, RESUME_STOP_KEY), None, numbers={
       LAUNCH_ACCEL_KEY: (DEFAULT_LAUNCH_ACCEL, *LAUNCH_ACCEL_RANGE), CRUISE_PERCENT_KEY: (DEFAULT_CRUISE_PERCENT, *CRUISE_PERCENT_RANGE)})
     self.lead_coast = LeadCoast(dt)
     self.launch_shape = LaunchShape(dt)

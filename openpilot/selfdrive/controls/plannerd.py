@@ -7,7 +7,7 @@ from openpilot.common.params import Params
 from openpilot.common.realtime import Priority, config_realtime_process, set_core_affinity
 from openpilot.common.swaglog import cloudlog
 from openpilot.selfdrive.controls.lib.ldw import LaneDepartureWarning
-from openpilot.selfdrive.controls.lib.longitudinal_planner import FALSE_STOP_KEY, LongitudinalPlanner, NATIVE_PLAN_INPUTS
+from openpilot.selfdrive.controls.lib.longitudinal_planner import FALSE_STOP_KEY, RESUME_STOP_KEY, LongitudinalPlanner, NATIVE_PLAN_INPUTS
 import openpilot.cereal.messaging as messaging
 from openpilot.cereal.services import SERVICE_LIST
 from openpilot.starpilot.speed_limits.planner_host import (
@@ -21,7 +21,7 @@ from openpilot.starpilot.longitudinal.lead_approach import LeadApproachKey
 from openpilot.starpilot.longitudinal.lead_takeoff_preferences import TakeoffPreferences
 from openpilot.starpilot.longitudinal.encouragement import NudgePreferences
 from openpilot.starpilot.longitudinal.enhanced_stop_runtime import EnhancedStopRuntime
-from openpilot.starpilot.longitudinal.stop_resume import collect_resume
+from openpilot.starpilot.longitudinal.stop_resume import StopResume, collect_resume
 from openpilot.starpilot.longitudinal.lead_approach_runtime import LeadApproachPreferences
 from openpilot.starpilot.longitudinal.corolla_approach import comfort_shape as corolla_curve_comfort
 from openpilot.starpilot.curve_speed.host import CurveHost
@@ -163,7 +163,8 @@ def conditional_handoff_for_frame(host: ConditionalPlannerHost | None, sm, CP, n
   return snapshot.owner_token, snapshot.revision, drive_id, verdict.selection.choice.value
 
 
-def apply_conditional_stop_hold(host, planner, sm, CP, now_ns: int, drive_id: int, *, now_boot_ns: int | None = None, sample_skew_ns: int = 0) -> bool:
+def apply_conditional_stop_hold(host, planner, sm, CP, now_ns: int, drive_id: int, *, now_boot_ns: int | None = None, sample_skew_ns: int = 0,
+                                resume_press_ns: int = 0) -> bool:
   def unavailable():
     owner = getattr(host, 'stopped_lead_release', None)
     if owner is not None:
@@ -205,7 +206,10 @@ def apply_conditional_stop_hold(host, planner, sm, CP, now_ns: int, drive_id: in
       not any(lead.present for lead in (sm['radarState'].leadOne, sm['radarState'].leadTwo))):
     host.mode.projector.stop_detector.reset()
     return False
-  from openpilot.starpilot.conditional_mode.stop_release import owner_for
+  from openpilot.starpilot.conditional_mode.stop_release import owner_for, resume_clears_stop
+  if resume_clears_stop(sm, planner, resume_press_ns, now_ns):
+    host.mode.projector.stop_detector.reset()
+    return unavailable()
   owner = getattr(host, 'stopped_lead_release', None)
   if owner is None:
     owner = owner_for(CP)
@@ -383,6 +387,7 @@ def starpilot_main():
   curve_status = CurveStatusPublisher() if curve_host is not None else None
   force_stop_owner = EnhancedStopRuntime(params) if CP.openpilotLongitudinalControl else None
   takeoff_preferences = TakeoffPreferences(params) if CP.openpilotLongitudinalControl else None
+  stop_press = StopResume()
   stop_resume_sock = messaging.sub_sock("carState", conflate=False) if force_stop_owner is not None else None
   conditional_host = (ConditionalPlannerHost(params, enabled_scene_owners=(frozenset({'traffic_mode'}) if traffic_capable else frozenset()) |
                                                                         frozenset({'forcing_stop', 'plan_forcing_stop'}))
@@ -457,7 +462,7 @@ def starpilot_main():
         if stop_resume_sock is not None and force_stop_owner is not None:
           collect_resume(force_stop_owner.resume, stop_resume_sock, messaging.recv_one_or_none,
                          now_ns=now_ns, drive_id=current_start_ns,
-                         receive_clock=time.monotonic_ns if 'REPLAY' not in os.environ else None)
+                         receive_clock=time.monotonic_ns if 'REPLAY' not in os.environ else None, observer=stop_press)
         planner_status = None
         drive_changed = current_start_ns > 0 and drive_start_ns > 0 and current_start_ns != drive_start_ns
         if slc_cruise_sock is not None:
@@ -631,7 +636,8 @@ def starpilot_main():
         apply_conditional_stop_hold(conditional_host, longitudinal_planner, sm, CP,
                                     clock_pair[0] if clock_pair is not None else now_ns, current_start_ns,
                                     now_boot_ns=clock_pair[1] if clock_pair is not None else None,
-                                    sample_skew_ns=clock_pair[2] if clock_pair is not None else 0)
+                                    sample_skew_ns=clock_pair[2] if clock_pair is not None else 0,
+                                    resume_press_ns=stop_press.pending_ns if longitudinal_planner.added_toggles[RESUME_STOP_KEY] else 0)
         if traffic_owner is not None:
           traffic_profile_ready, traffic_profile_reason = traffic_profile_status(
             traffic_mode, profile_tuning, longitudinal_planner.last_profile,
