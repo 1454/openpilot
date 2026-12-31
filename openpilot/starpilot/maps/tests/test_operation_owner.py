@@ -158,6 +158,32 @@ class TestMapSnapshotOperationOwner(unittest.TestCase):
     self.assertEqual(reads[-1], False)
     self.assertFalse(self.root.exists())
 
+  def run_go_with_parked_gap(self, gap_s, offroad, job_s):
+    """A provider that finishes after job_s, with parked evidence missing for gap_s from its start."""
+    script = ('import json,signal,sys,time; signal.signal(signal.SIGINT, lambda *_: sys.exit(1)); '
+              f'time.sleep({job_s}); print(json.dumps(dict(phase="prepared", generation="{GEN_A}")))')
+    started = []
+
+    def command(*_):
+      started.append(ops.time.monotonic())
+      return [sys.executable, '-c', script]
+    owner = self.owner(None, offroad=offroad)
+    owner._parked = lambda: not started or ops.time.monotonic() - started[0] > gap_s
+    with patch.object(ops, '_guarded_go_command', command):
+      return owner._run_go('--snapshot-managed-prepare', [], lambda event: None)
+
+  def test_short_gap_in_parked_evidence_does_not_stop_a_running_job(self):
+    self.assertEqual(self.run_go_with_parked_gap(.6, lambda: True, 1), GEN_A)
+
+  def test_started_drive_or_long_gap_stops_a_running_job(self):
+    for name, offroad, limit in (('drive started', lambda: False, 5), ('evidence gone', lambda: True, .5)):
+      with self.subTest(name), patch.object(ops, 'PARKED_GAP_S', limit):
+        began = ops.time.monotonic()
+        with self.assertRaises(ops.OperationError) as caught:
+          self.run_go_with_parked_gap(60, offroad, 30)
+        self.assertEqual(caught.exception.code, 'not_parked')
+        self.assertLess(ops.time.monotonic() - began, 4)
+
   def test_symlink_ancestor_rejected_without_following_it(self):
     external = self.base / 'external'
     external.mkdir()

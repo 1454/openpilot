@@ -35,6 +35,7 @@ MAX_REQUEST = 4096
 MAX_STATUS = 4096
 MAX_CATALOG = 65536
 MAX_ERROR_DETAIL = 200
+PARKED_GAP_S = 5  # Checking a large map can briefly starve the live parked evidence.
 MAX_REGION_GROUPS = 1024
 MAX_TRANSFER_BYTES = 8 * 1024**3
 MAX_NEW_DISK_BYTES = 16 * 1024**3
@@ -358,11 +359,13 @@ class MapSnapshotOperationOwner:
   """One active prepare/select transaction with independent parked authority."""
 
   def __init__(self, *, root: Path | None = None, marker: Path | None = None, catalog=None,
-               parked=None, selected=None, execute=None, package_ready=None, snapshot_info=None):
+               parked=None, selected=None, execute=None, package_ready=None, snapshot_info=None, offroad=None):
     self.root = offline_root() if root is None else root
     self.marker = marker
     self._catalog_loader = _catalog if catalog is None else catalog
     self._parked = (lambda: False) if parked is None else parked
+    # Saved drive state. While it says offroad, a running job outlasts a short gap in the live evidence.
+    self._offroad = (lambda: False) if offroad is None else offroad
     self._inventory = None
     self._selected = self._disk_generation if selected is None else selected
     self._snapshot_info = self._disk_snapshot_info if snapshot_info is None else snapshot_info
@@ -648,10 +651,19 @@ class MapSnapshotOperationOwner:
       except ProcessLookupError:
         pass
 
+  def _still_parked(self) -> bool:
+    """Parked for a job already admitted: a missed sample is retried, a started drive is not."""
+    deadline = time.monotonic() + PARKED_GAP_S
+    while not self._parked():
+      if self._cancel.is_set() or not self._offroad() or time.monotonic() > deadline:
+        return False
+      time.sleep(.1)
+    return True
+
   def _run_go(self, mode: str, args: list[str], progress) -> str:
     if self._cancel.is_set():
       raise OperationError('canceled')
-    if not self._parked():
+    if not self._still_parked():
       raise OperationError('not_parked')
     command = _guarded_go_command(shadow.PROVIDER_BINARY, [mode, *args])
     child = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
@@ -669,13 +681,20 @@ class MapSnapshotOperationOwner:
         stderr = bytearray()
         stopped_at = None
         exited_at = None
+        parked_at = time.monotonic()
+        parked = True
         while selector.get_map() or child.poll() is None:
           now = time.monotonic()
           if child.poll() is not None:
             exited_at = now if exited_at is None else exited_at
             if now - exited_at > 2:
               raise OperationError('process_failed')
-          if self._cancel.is_set() or not self._parked() or now > deadline:
+          if stopped_at is None:
+            if self._parked():
+              parked_at = now
+            else:
+              parked = self._offroad() and now - parked_at <= PARKED_GAP_S
+          if self._cancel.is_set() or not parked or now > deadline:
             if stopped_at is None:
               self._terminate_child(child)
               stopped_at = now
@@ -726,7 +745,7 @@ class MapSnapshotOperationOwner:
           self._child = None
     if code != 0 or not lines:
       raise OperationError('canceled' if self._cancel.is_set() else
-                           'not_parked' if not self._parked() else 'process_failed', _failure_detail(bytes(stderr), code))
+                           'not_parked' if not parked or not self._parked() else 'process_failed', _failure_detail(bytes(stderr), code))
     final = lines[-1]
     expected_phase = 'prepared' if mode == '--snapshot-managed-prepare' else 'selected'
     generation = final.get('generation')
@@ -738,7 +757,7 @@ class MapSnapshotOperationOwner:
     if mode != '--snapshot-select':
       if self._cancel.is_set():
         raise OperationError('canceled')
-      if not self._parked():
+      if not self._still_parked():
         raise OperationError('not_parked')
     return generation
 
@@ -776,7 +795,7 @@ class MapSnapshotOperationOwner:
       with self._lock:
         self._status.update(state='selecting', preparedGeneration=prepared)
         self._persist()
-      if self._cancel.is_set() or not self._parked():
+      if self._cancel.is_set() or not self._still_parked():
         raise OperationError('canceled' if self._cancel.is_set() else 'not_parked')
       selected = self._execute('--snapshot-select',
                                ['--offline-root', str(self.root), '--generation', prepared,
@@ -914,12 +933,14 @@ def main() -> None:
   if sys.platform != 'linux':
     raise MapOperationUnavailable('managed map owner requires Linux')
   from openpilot.starpilot.galaxy.settings import LiveContextSource
+  from openpilot.starpilot.saved_source import read_saved
   params = Params()
   evidence = LiveContextSource(params)
   try:
     evidence.parked()
     _owned_socket_dir(SOCKET_PATH)
-    owner = MapSnapshotOperationOwner(marker=SOCKET_PATH.parent / 'operation-status.json', parked=evidence.parked)
+    owner = MapSnapshotOperationOwner(marker=SOCKET_PATH.parent / 'operation-status.json', parked=evidence.parked,
+                                     offroad=lambda: read_saved(params, 'IsOffroad', 8) == (b'1', True))
     try:
       serve(owner)
     finally:
