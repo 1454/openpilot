@@ -25,9 +25,8 @@ def rintk(d:UOp) -> UOp:
   return (d + (d<0.0).where(d.const_like(-0.5), d.const_like(0.5))).cast(out_dtype)
 
 def pow2if(q:UOp, float_dtype:DType):
-  """cast(2^q, float_dtype) where q is any integer in the range of [-126, 127]"""
-  out_dtype = {dtypes.int64: dtypes.float64, dtypes.int32: dtypes.float32, dtypes.int16: float_dtype}[q.dtype]
-  return shl(q + exponent_bias(out_dtype), mantissa_bits(out_dtype)).bitcast(out_dtype)
+  """cast(2^q, float_dtype) where q is an integer of the same width as float_dtype, in the range of [-126, 127]"""
+  return shl(q + exponent_bias(float_dtype), mantissa_bits(float_dtype)).bitcast(float_dtype)
 
 def ilogb2k(d:UOp) -> UOp:
   """calculate the integer part of log2(d), where d is normalized fp value in the range of [0, +inf)."""
@@ -249,20 +248,38 @@ def xlog2(d:UOp) -> UOp:
   r = d.ne(0.0).where(r, r.const_like(-math.inf))
   # log2(x) = NaN for x < 0
   r = (d<-0.0).where(r.const_like(math.nan), r)
-  # log2(NaN) = NaN
-  r = d.ne(d).where(r.const_like(math.nan), r)
   # log2(-0.0) = -Inf. In certain devices like PTX, x == -0.0 won't be true. so making reciprocal.
-  return d.reciprocal().ne(-math.inf).where(r, r.const_like(-math.inf))
+  r = d.reciprocal().ne(-math.inf).where(r, r.const_like(-math.inf))
+  # Check NaN last: comparisons of its reciprocal are not reliable on every backend.
+  return d.ne(d).where(r.const_like(math.nan), r)
 
 def xpow(base:UOp, exponent:UOp) -> UOp:
-  # start with b ** e = exp2(e * log2(b))
-  ret = (base < 0).where(-base, base).log2().mul(exponent).exp2()
-  # negative base: nan for non-integer exponent, negate for odd integer exponent. -inf is never nan, it stays |base| ** exponent
-  non_int = exponent != exponent.cast(dtypes.int32).cast(exponent.dtype)
-  is_odd = (exponent < 0).where(-exponent, exponent).cast(dtypes.int32).mod(2).cast(dtypes.bool)
-  neg_base = non_int.where(base.ne(-math.inf).where(ret.const_like(math.nan), ret), is_odd.where(-ret, ret))
-  # x ** 0 = 1, including 0 ** 0 and inf ** 0
-  return exponent.eq(0).where(ret.const_like(1), (base < 0).where(neg_base, ret))
+  neg = base < 0
+  mag = neg.where(-base, base)
+  # x ** 0 and 1 ** x are 1 for every x, including when exponent * log2(mag) is 0 * inf or 0 * nan
+  ret = (mag.eq(1) | exponent.eq(0)).where(base.const_like(1), (mag.log2()*exponent).exp2())
+  # an integer is odd exactly when its half is fractional, infinities are even integers
+  half = exponent * 0.5
+  is_int, is_odd = exponent.eq(exponent.trunc()), half.ne(half.trunc())
+  # negative base: negate for odd integer exponent, nan for non-integer exponent. -inf is never nan, it stays mag ** exponent
+  return neg.where(is_int.where(is_odd.where(-ret, ret), base.eq(-math.inf).where(ret, ret.const_like(math.nan))), ret)
+
+def xpow_int(base:UOp, exponent:UOp, dt:DType) -> UOp|None:
+  if dt not in dtypes.ints: return None
+  # square and multiply over the exponent bits in unsigned, masking so products wrap instead of growing
+  udt = dt if dtypes.is_unsigned(dt) else dtypes.uints[dtypes.sints.index(dt)]
+  ret, sq = (b:=base.cast(dt).bitcast(udt)).const_like(1), b
+  edt = exponent.dtype
+  lo, hi = (edt.min, edt.max) if edt in dtypes.ints and exponent.overflows(edt) else (exponent.vmin, exponent.vmax)
+  for i in range(nbits:=int(max(hi, 0)).bit_length()):
+    ret = ((exponent >> i) & 1).ne(0).where((ret*sq) & udt.max, ret)
+    if i < nbits-1: sq = (sq*sq) & udt.max
+  ret = ret.bitcast(dt)
+  if lo >= 0: return ret
+  # negative exponent truncates to 0, except for 1 and -1
+  one = ret.const_like(1)
+  neg = (sb:=b.bitcast(dt)).eq(-1).where((exponent & 1).ne(0).where(-one, one), sb.eq(1).where(one, 0))
+  return (exponent < 0).where(neg, ret)
 
 @functools.cache
 def get_transcendental_patterns(ops:tuple[Ops, ...], force_transcendental:bool) -> PatternMatcher:
@@ -272,6 +289,6 @@ def get_transcendental_patterns(ops:tuple[Ops, ...], force_transcendental:bool) 
       pat += [(UPat(op, dtype=TRANSCENDENTAL_DTYPES, src=(UPat.var("d"),)), f),
               (UPat(op, dtype=tuple(dt for dt in dtypes.floats if dt not in TRANSCENDENTAL_DTYPES), src=(UPat.var("d"),), name="x"),
                 lambda x,d: d.cast(dtypes.float32).alu(x.op).cast(x.dtype))]
-  # rewrite SQRT to xpow 0.5
-  if Ops.SQRT not in ops or force_transcendental: pat.append((UPat(Ops.SQRT, src=UPat.var("d")), lambda d: xpow(d, d.const_like(0.5))))
+  # rewrite SQRT to exp2(log2(d) * 0.5), log2 gives the nan for d < 0
+  if Ops.SQRT not in ops or force_transcendental: pat.append((UPat(Ops.SQRT, src=UPat.var("d")), lambda d: (d.log2()*0.5).exp2()))
   return PatternMatcher(pat)

@@ -1,3 +1,7 @@
+import math
+
+import numpy as np
+
 from opendbc.car.crc import CRC8H2F
 
 
@@ -127,6 +131,52 @@ def create_acc_accel_control(packer, bus, acc_type, acc_enabled, accel, acc_cont
 
   return commands
 
+
+# ACC_02.ACC_Abstandsindex on digital clusters, modelled on the stock radar (2016 Golf Mk7, stock ACC city and highway
+# driving, routes 00000006-00000026 and 00000038/39/45). The radar compares the lead distance with a reference gap of
+# ~4.2 m + 0.9 s at the current speed on a log scale, so the same distance reads closer at higher speed. It shows one of
+# 15 evenly spaced notches (34 = inside the reference gap, 101 = at it, 972 = far), never below 101 when stopped, and
+# eases from notch to notch (time constant ~0.4 s) rather than jumping; a newly found lead is placed directly.
+# openpilot's vision lead distance is noisier than the radar's, so it is smoothed before picking a notch.
+LEAD_ICON_NOTCHES = [34 + 67 * i for i in range(15)]
+LEAD_ICON_NOTCH_HYSTERESIS = 0.75  # in notches: move to a new notch only once clearly past the halfway point
+LEAD_ICON_GLIDE_TC = 0.4  # s
+LEAD_ICON_SMOOTHING_TC = 1.0  # s
+
+
+def lead_icon_position(lead_distance, v_ego):
+  # Continuous position on the radar's scale
+  position = 690 * np.log(max(lead_distance, 0.1) / (4.16 + 0.90 * v_ego)) + 118
+  position = max(position, np.interp(v_ego, [0., 15.], [101., 34.]))
+  return float(np.clip(position, LEAD_ICON_NOTCHES[0], LEAD_ICON_NOTCHES[-1]))
+
+
+class LeadIcon:
+  def __init__(self, dt):
+    self.glide = 1. - np.exp(-dt / LEAD_ICON_GLIDE_TC)
+    self.smoothing = 1. - np.exp(-dt / LEAD_ICON_SMOOTHING_TC)
+    self.notch = None
+    self.target = 0.
+    self.position = 0.
+
+  def update(self, lead_distance, v_ego):
+    if not math.isfinite(lead_distance) or lead_distance <= 0 or not math.isfinite(v_ego) or v_ego < 0:
+      self.notch = None
+      return 0
+
+    target = lead_icon_position(lead_distance, v_ego)
+    self.target = target if self.notch is None else self.target + self.smoothing * (target - self.target)
+    notch_step = LEAD_ICON_NOTCHES[1] - LEAD_ICON_NOTCHES[0]
+    if self.notch is None or abs(self.target - LEAD_ICON_NOTCHES[self.notch]) > LEAD_ICON_NOTCH_HYSTERESIS * notch_step:
+      new_notch = int(np.argmin([abs(self.target - n) for n in LEAD_ICON_NOTCHES]))
+      if self.notch is None:
+        self.position = LEAD_ICON_NOTCHES[new_notch]
+      self.notch = new_notch
+
+    self.position += self.glide * (LEAD_ICON_NOTCHES[self.notch] - self.position)
+    if abs(LEAD_ICON_NOTCHES[self.notch] - self.position) < 1.:
+      self.position = LEAD_ICON_NOTCHES[self.notch]  # land on the notch, as the radar does
+    return int(round(self.position))
 
 def create_acc_hud_control(packer, bus, acc_hud_status, set_speed, lead_distance, distance):
   values = {
@@ -285,15 +335,15 @@ VOLKSWAGEN_MQB_MEB_CONSTANTS: dict[int, list[int]] = {
 
 VOLKSWAGEN_MEB_ALT_CRC_CONSTANTS: dict[int, tuple[int, list[int]]] = {
   0x0DB: (42, [0x09, 0xFA, 0xCA, 0x8E, 0x62, 0xD5, 0xD1, 0xF0,
-               0x31, 0xA0, 0xAF, 0xDA, 0x4D, 0x1A, 0x0A, 0x97]),  # AWV_03
+               0x31, 0xA0, 0xAF, 0xDA, 0x4D, 0x1A, 0x0A, 0x97]), # AWV_03
   0xFC:  (60, [0x69, 0xDC, 0xF9, 0x64, 0x6A, 0xCE, 0x55, 0x2C,
-               0xC4, 0x38, 0x8F, 0xD1, 0xC6, 0x43, 0xB4, 0xB1]),  # ESC_51
+               0xC4, 0x38, 0x8F, 0xD1, 0xC6, 0x43, 0xB4, 0xB1]), # ESC_51
   0x102: (44, [0xD7, 0x12, 0x85, 0x7E, 0x0B, 0x34, 0xFA, 0x16,
-               0x7A, 0x25, 0x2D, 0x8F, 0x04, 0x8E, 0x5D, 0x35]),  # ESC_50
+               0x7A, 0x25, 0x2D, 0x8F, 0x04, 0x8E, 0x5D, 0x35]), # ESC_50
   0x10B: (44, [0x2C, 0xB1, 0x1A, 0x75, 0xBB, 0x65, 0x79, 0x47,
-               0x81, 0x2B, 0xCC, 0x96, 0x17, 0xDB, 0xC0, 0x94]),  # Motor_51
+               0x81, 0x2B, 0xCC, 0x96, 0x17, 0xDB, 0xC0, 0x94]), # Motor_51
   0x139: (28, [0x96, 0x92, 0x95, 0xB5, 0x6E, 0xE3, 0xBD, 0xB4,
-               0xFA, 0xAE, 0xBE, 0xCB, 0xCF, 0xA5, 0x77, 0xEF]),  # VMM_02
+               0xFA, 0xAE, 0xBE, 0xCB, 0xCF, 0xA5, 0x77, 0xEF]), # VMM_02
   0x13D: (28, [0x18, 0x71, 0x10, 0x8D, 0xD7, 0xAA, 0xB0, 0x78,
-               0xAC, 0x12, 0xAE, 0x0C, 0xDD, 0xF1, 0x85, 0x68]),  # QFK_01
+               0xAC, 0x12, 0xAE, 0x0C, 0xDD, 0xF1, 0x85, 0x68]), # QFK_01
 }

@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 
-import time, mmap, sys, shutil, os, glob, subprocess, argparse, collections
+import time, mmap, sys, shutil, os, glob, subprocess, argparse, collections, fcntl
 from tinygrad.helpers import DEBUG, NO_COLOR, colored, ansilen
 from tinygrad.runtime.autogen import libc
 from tinygrad.runtime.autogen.am import am
-from tinygrad.runtime.support.hcq import MMIOInterface
+from tinygrad.runtime.support.memory import MMIOInterface
 from tinygrad.runtime.support.am.amdev import AMDev, AMMemoryManager, AMPageTableEntry
 from tinygrad.runtime.support.am.ip import AM_SOC, AM_GMC, AM_IH, AM_PSP, AM_SMU, AM_GFX, AM_SDMA
 
@@ -66,6 +66,8 @@ class AMSMI(AMDev):
   def __init__(self, pcibus, vram_bar:MMIOInterface, doorbell_bar:MMIOInterface, mmio_bar:MMIOInterface):
     self.pcibus, self.devfmt = pcibus, pcibus
     self.vram, self.doorbell64, self.mmio = vram_bar, doorbell_bar, mmio_bar
+    self.is_vf = bool(self.mmio[am.mmRCC_IOV_FUNC_IDENTIFIER] & 1)
+    self.vf_rlc_gated:list[tuple[int, int]] = []
     self.pci_state = self.read_pci_state()
     if self.pci_state == "D0": self._init_from_d0()
 
@@ -89,6 +91,7 @@ class SMICtx:
     self.devs = []
     self.opened_pcidevs = []
     self.opened_pci_resources = {}
+    self.lock_fds = {}
     self.prev_lines_cnt = 0
     self.prev_terminal_width = 0
     self.prev_terminal_height = 0
@@ -116,6 +119,9 @@ class SMICtx:
 
   def _open_am_device(self, pcibus):
     if pcibus not in self.opened_pci_resources:
+      if not os.path.exists(f"/sys/bus/pci/devices/{pcibus}"):
+        if DEBUG >= 2: print(f"/sys/bus/pci/devices/{pcibus} not found")
+        return
       bar_fds = {bar: os.open(f"/sys/bus/pci/devices/{pcibus}/resource{bar}", os.O_RDWR | os.O_SYNC) for bar in [0, 2, 5]}
       bar_size = {0: get_bar0_size(pcibus), 2: os.fstat(bar_fds[2]).st_size, 5: os.fstat(bar_fds[5]).st_size}
 
@@ -137,6 +143,11 @@ class SMICtx:
     for d in [f[8:-5] for f in glob.glob(pattern)]:
       if d.startswith("usb"): continue
       if self.dev_filter is not None and d != self.dev_filter: continue
+      if d not in self.lock_fds: self.lock_fds[d] = os.open(f"/tmp/am_{d}.lock", os.O_RDONLY)
+      try: fcntl.lockf(self.lock_fds[d], fcntl.LOCK_SH | fcntl.LOCK_NB)
+      except OSError: # the driver is resetting the gpu, no mmio until it is done
+        self.devs, self.opened_pcidevs = [x for x in self.devs if x.pcibus != d], [x for x in self.opened_pcidevs if x != d]
+        continue
       if d not in self.opened_pcidevs:
         self._open_am_device(d)
 
@@ -159,7 +170,7 @@ class SMICtx:
         case (13,0,6): table_t = dev.smu.smu_mod.MetricsTableV0_t
         case (13,0,12): table_t = dev.smu.smu_mod.MetricsTable_t
         case _: table_t = dev.smu.smu_mod.SmuMetricsExternal_t
-      tables[dev] = dev.smu.read_table(table_t, dev.smu.smu_mod.SMU_TABLE_SMU_METRICS) if dev.pci_state == "D0" else None
+      tables[dev] = dev.smu.read_table(table_t, getattr(dev.smu.smu_mod, "TABLE_SMU_METRICS", dev.smu.smu_mod.SMU_TABLE_SMU_METRICS)) if dev.pci_state == "D0" else None
     return tables
 
   def _pick_nonzero_avg(self, vals) -> int:
@@ -412,6 +423,7 @@ if __name__ == "__main__":
     while True:
       smi_ctx.rescan_devs()
       smi_ctx.draw(args.list)
+      for fd in smi_ctx.lock_fds.values(): fcntl.lockf(fd, fcntl.LOCK_UN)
       if args.list: break
       time.sleep(1)
   except KeyboardInterrupt:

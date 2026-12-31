@@ -1,6 +1,6 @@
 # basic self-contained tests of the external functionality of tinygrad
 import unittest, random
-from tinygrad import Tensor, Context, Variable, TinyJit, dtypes, Device, nn
+from tinygrad import Tensor, Context, Variable, TinyJit, dtypes, Device, nn, function
 from tinygrad.helpers import getenv, OSX
 
 class TestTiny(unittest.TestCase):
@@ -63,6 +63,13 @@ class TestTiny(unittest.TestCase):
       self.assertEqual(lst[0][x], 1.0, msg=f"mismatch at {x}")
     self.assertEqual(out.dtype, out_dtype)
 
+  def test_call(self):
+    a, b = Tensor([1.,2,3]), Tensor([4.,5,6])
+    Tensor.realize(a,b)
+    @function
+    def plus_fxn(a:Tensor, b:Tensor) -> Tensor: return (a+b)
+    self.assertEqual(plus_fxn(a,b).tolist(), (a+b).tolist())
+
   # *** randomness ***
 
   def test_random(self):
@@ -118,7 +125,6 @@ class TestTiny(unittest.TestCase):
 
   # *** a model ***
 
-  # TODO: this is failing because of how swizzling rewrites the ShapeTracker of the final STORE
   @unittest.skipIf(Device.DEFAULT == "DSP", "failing because of make things that can't be images not images")
   def test_mnist(self):
     layers = [
@@ -137,7 +143,6 @@ class TestTiny(unittest.TestCase):
     probs = Tensor.rand(1, 1, 28, 28).sequential(layers).tolist()
     self.assertEqual(len(probs[0]), 10)
 
-  # TODO: this is failing because of how swizzling rewrites the ShapeTracker of the final STORE
   @unittest.skipIf(Device.DEFAULT == "DSP", "failing because of make things that can't be images not images")
   def test_mnist_backward(self):
     # NOTE: we don't have the whole model here for speed

@@ -1,4 +1,5 @@
-#pragma once
+#ifndef BOARD_BOARDS_RED_H
+#define BOARD_BOARDS_RED_H
 
 #include "board_declarations.h"
 
@@ -117,10 +118,8 @@ board board_red = {
   .has_spi = false,
   .has_fan = false,
   .avdd_mV = 3300U,
-  .fan_stall_recovery = false,
   .fan_enable_cooldown_time = 0U,
   .init = red_init,
-  .init_bootloader = unused_init_bootloader,
   .enable_can_transceiver = red_enable_can_transceiver,
   .led_GPIO = {GPIOE, GPIOE, GPIOE},
   .led_pin = {4, 3, 2},
@@ -133,3 +132,5 @@ board board_red = {
   .read_som_gpio = unused_read_som_gpio,
   .set_amp_enabled = unused_set_amp_enabled
 };
+
+#endif  // BOARD_BOARDS_RED_H
