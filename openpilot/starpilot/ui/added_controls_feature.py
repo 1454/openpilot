@@ -38,7 +38,7 @@ TOGGLE_KEYS = (
   "LaneChangeFreshSignal",
   "RoadEdgeLaneAssist",
   "HighwaySpeedLimitLockout",
-  "IgnoreLowCameraLimits",
+  "AskLowCameraLimits",
   "SierraLateral",
   "Gm1500Tune",
 )
@@ -385,12 +385,12 @@ class AddedControlsFeature:
          "It lets go when you brake or cancel at 45 mph or less."),
       ),
       self._bool_row(
-        "IgnoreLowCameraLimits",
-        "Ignore Low Camera Limits",
+        "AskLowCameraLimits",
+        "Ask Before Low Camera Limits",
         True,
         allowed,
-        ("Ignores a camera limit 20 mph or more below the map limit and keeps the limit in use, without asking. A real low sign, like a work zone, is "
-         "ignored too, so slow down yourself. With no map limit for the road, Highway Speed Limit Lockout still asks."),
+        ("When the camera reads 20 mph or more below the map limit, you have 30 seconds to say yes. Tap + to use the lower limit or - to keep yours. "
+         "No answer keeps your limit."),
       ),
       self._bool_row(
         "SierraLateral",

@@ -40,8 +40,6 @@ class Selection:
 MINIMUM_LIMIT_MPS = 1.0
 MPH_TO_MPS = 0.44704
 VISION_MAP_DEFER_DELTA_MPS = 10.0 * MPH_TO_MPS
-# With Ignore Low Camera Limits on, a camera reading this far below the map is not used at all.
-VISION_MAP_IGNORE_DELTA_MPS = 20.0 * MPH_TO_MPS
 PRIMARY_ORDER = (Source.DASHBOARD, Source.MAP, Source.VISION)
 
 

@@ -158,7 +158,7 @@ class Runtime:
     self._last_vision_frame = 0
     self._last_vision_eof_boot = 0
     self._last_vision_episode = 0
-    self._ignored_camera_mps: float | None = None
+    self._held_rejection: acc.Candidate | None = None
     self.last_ui_sequence = -1
     self.last_cruise_event = -1
     self.last_cruise_producer: str | None = None
@@ -385,26 +385,6 @@ class Runtime:
     # Vision still requires its independent source-specific qualification.
     return values
 
-  def _ignore_low_camera(self, observations: dict[sel.Source, acc.Observation]) -> dict[sel.Source, acc.Observation]:
-    """Drop a camera reading 20 mph or more below the map's current limit; the limit in use stays as it is.
-
-    A dropped reading stays dropped while the camera still reports it, so a short map gap cannot let it in.
-    Without a map limit there is nothing to compare, and the highway lockout still asks about a low reading.
-    The 10 mph map preference in select_limit cannot do this: the newest number holds the offer, so that rule only
-    compares numbers that arrive together, and a sign read after the map limit was already in use would win.
-    """
-    camera = observations[sel.Source.VISION]
-    if not (self.settings.enabled and self.settings.ignore_low_camera) or camera.kind is not acc.ObservationKind.VALID or camera.candidate is None:
-      self._ignored_camera_mps = None
-      return observations
-    speed_mps, road = camera.candidate.speed_mps, observations[sel.Source.MAP]
-    if self._maps_selected and road.kind is acc.ObservationKind.VALID and road.candidate is not None:
-      low = road.candidate.speed_mps - speed_mps >= sel.VISION_MAP_IGNORE_DELTA_MPS - lockout.TOLERANCE_MPS
-    else:
-      low = self._ignored_camera_mps == speed_mps
-    self._ignored_camera_mps = speed_mps if low else None
-    return {**observations, sel.Source.VISION: acc.Observation(acc.ObservationKind.STALE)} if low else observations
-
   def _offer_policy(self, observations: dict[sel.Source, acc.Observation]) -> sel.SelectionPolicy:
     """The source with the newest number holds the offer; a source going quiet hands nothing over."""
     policy = self.settings.selection
@@ -486,7 +466,7 @@ class Runtime:
            if ego_valid else sd.SpeedPair(sd.DomainStatus.STALE if sm.logMonoTime.get("carState", 0) else sd.DomainStatus.UNKNOWN))
     host = comp.HostState(bool(CP.openpilotLongitudinalControl), host_long, bool(selfdrive.enabled and selfdrive_fresh),
                           bool(controls.forceDecel) if controls_fresh else True, selected, selected_cluster)
-    observations = self._ignore_low_camera(self._observations(sm, CP, now_ns, now_boot_ns))
+    observations = self._observations(sm, CP, now_ns, now_boot_ns)
     policy = self._offer_policy(observations)
     wheel_enabled = (self.settings.wheel_override and not CP.pcmCruise and car_fresh and car_state.canValid and
                      V_CRUISE_MIN <= selected <= V_CRUISE_MAX and selected_cluster == selected and
@@ -552,17 +532,22 @@ class Runtime:
 
   @property
   def _lockout_on(self) -> bool:
-    return self.settings.enabled and self.settings.highway_lockout
+    return self.settings.enabled and (self.settings.highway_lockout or self.settings.ask_low_camera)
 
   def _highway_lockout(self, frame: comp.Frame, sm, now_ns: int) -> comp.Frame:
-    """Make a low camera reading ask the driver first while a highway limit is in use (see highway_lockout.py)."""
+    """Make a low camera reading ask the driver first (see highway_lockout.py)."""
     observations = frame.adoption_observations if frame.adoption_observations is not None else frame.observations
     selected = sel.select_limit(observations, frame.selection_policy)
     candidate = selected.observation.candidate if not selected.errors else None
     ego = frame.ego_pair
+    road = observations.get(sel.Source.MAP)
+    map_mps = (road.candidate.speed_mps if self.settings.ask_low_camera and self._maps_selected and road is not None and
+               road.kind is acc.ObservationKind.VALID and road.candidate is not None else None)
     self.lockout = lockout.update(self.lockout, candidate=candidate, accepted=self.state.acceptance.accepted,
       driver_chose=self._driver_chose, speed_mps=ego.cluster_mps if ego.status is sd.DomainStatus.VALID else None,
-      driver_slowing=bool(sm['carState'].brakePressed) or not frame.authority.can_control, now_ns=now_ns)
+      driver_slowing=bool(sm['carState'].brakePressed) or not frame.authority.can_control, now_ns=now_ns, map_mps=map_mps)
+    if not self.settings.highway_lockout:
+      self.lockout = replace(self.lockout, highway=False)
     self._driver_chose = False
     if not self._lockout_on:
       return frame
@@ -574,6 +559,12 @@ class Runtime:
         observation=acc.Observation(acc.ObservationKind.UNKNOWN), pending=None, presentation=None, timer_running=False))
       self.history_limit = accepted
       return frame
+    rejected = self.state.acceptance.rejected
+    if (rejected is not None and rejected == self._held_rejection and candidate is not None and candidate.source != 'vision' and
+        candidate.speed_mps == rejected.speed_mps):
+      # Turning down a camera reading says nothing about the map or dashboard later reporting that same limit.
+      self.state = replace(self.state, acceptance=replace(self.state.acceptance, rejected=None))
+      self._held_rejection = None
     if lockout.waiting(self.lockout) and candidate in (None, self.lockout.low):
       # Ask even when lower limits are normally accepted without a prompt, and don't read a matching SET as a yes.
       return replace(frame, set_speed_ready=False,
@@ -652,7 +643,9 @@ class Runtime:
     basis = result.acceptance.basis if result.acceptance is not None else ''
     if basis in ('driver_accept', 'driver_adopt'):
       self._driver_chose = True
-    elif basis == 'driver_reject' and self.lockout.low is not None:
+    if basis in ('driver_reject', 'timeout_reject') and self._lockout_on and lockout.waiting(self.lockout):
+      self._held_rejection = self.state.acceptance.rejected
+    if basis == 'driver_reject' and self.lockout.low is not None:
       self.lockout = replace(self.lockout, refused_mps=self.lockout.low.speed_mps)
     self.advance.observe(result)
     # A preview can supply a different limit for adoption than the one on the current road.

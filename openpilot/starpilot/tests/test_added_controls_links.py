@@ -38,9 +38,9 @@ LINKS = (
   ("LaneChangeFreshSignal", {"LaneChangePreferences": LANES_OFF}, "Needs Allow lane changes.", {}),
   ("HighwaySpeedLimitLockout", {}, "Needs Speed Limit Controller.", {"SpeedLimitController": "1"}),
   ("HighwaySpeedLimitLockout", NO_VISION, "Needs Vision as a Speed Limit Controller source.", NO_VISION | {"SLCPriority3": "Vision"}),
-  ("IgnoreLowCameraLimits", {}, "Needs Speed Limit Controller.", {"SpeedLimitController": "1"}),
-  ("IgnoreLowCameraLimits", NO_VISION, "Needs Vision as a Speed Limit Controller source.", NO_VISION | {"SLCPriority3": "Vision"}),
-  ("IgnoreLowCameraLimits", NO_MAPS, "Needs Maps as a Speed Limit Controller source.", NO_MAPS | {"SLCPriority2": "Maps"}),
+  ("AskLowCameraLimits", {}, "Needs Speed Limit Controller.", {"SpeedLimitController": "1"}),
+  ("AskLowCameraLimits", NO_VISION, "Needs Vision as a Speed Limit Controller source.", NO_VISION | {"SLCPriority3": "Vision"}),
+  ("AskLowCameraLimits", NO_MAPS, "Needs Maps as a Speed Limit Controller source.", NO_MAPS | {"SLCPriority2": "Maps"}),
   *((key, {"Gm1500Tune": "1"}, "Not used while GM1500 Long and Lat Tune is on.", {}) for key in
     ("GasTireRadius", "GasDragCoeff", "GasFrontalArea", "GasAirDensity", "GasGradeGain", "GasGradeUphillCap")),
   ("GasGradeGain", {"LongPitch": "0"}, "Needs Grade Compensation.", {"LongPitch": "1"}),
