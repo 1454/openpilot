@@ -247,6 +247,10 @@ DESCRIPTIONS = {
   'ResumeClearsStop': ('Resume gets the truck going when it is held at a light and the car ahead is already moving away. It needs your press each time. '
                        'It does nothing while the car ahead is standing or the driving model still sees a stop. The light may still be red if the '
                        'car ahead only turned, so check before you press.'),
+  'StopHoldTest': ('A test, off by default, for a Silverado with factory adaptive cruise. The truck locks its cruise at a stop and waits for Resume or a '
+                   'gas tap. Each stop holds back one of the two messages that may cause it, then the other, then both. The drive log shows '
+                   'which stops still lock. '
+                   'The truck still waits for you. Keep your foot near the brake: if it rolls, the normal stop comes back at once.'),
   'LaunchShape': ('Pulls at one steady rate from a stop to 20 mph, then softer from about 24 mph up. The steady pull waits for the driving model to go, '
                   'eases in turns and keeps the gap to the car ahead. Off goes back to your acceleration profile.'),
   'LaunchShapeLow': 'Sets how hard it pulls from a stop to 20 mph while Firm Launch, Soft Cruise is on.',

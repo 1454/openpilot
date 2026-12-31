@@ -31,6 +31,7 @@ TOGGLE_KEYS = (
   "CoastToLead",
   "SkipFalseStops",
   "ResumeClearsStop",
+  "StopHoldTest",
   "LaunchShape",
   "E2ESlowingAssist",
   "E2ESlowingAcceptedSpeed",
@@ -340,6 +341,15 @@ class AddedControlsFeature:
         allowed,
         ("Resume gets the truck going when it is held at a light and the car ahead is already moving away. It needs your press each time and does "
          "nothing while the car ahead is standing or the driving model still sees a stop. Check the light first: the car ahead may only have turned."),
+      ),
+      self._bool_row(
+        "StopHoldTest",
+        "Stop Hold Test",
+        False,
+        allowed,
+        ("Silverado with factory adaptive cruise only. Tests what makes the truck lock its cruise at a stop, for stop and go later. Each stop holds back one "
+         "of two messages, then the other, then both, and the drive log shows which stops still lock. It still waits for Resume or a gas tap. Keep your "
+         "foot near the brake: if the truck rolls, the normal stop comes back at once."),
       ),
       self._bool_row(
         "LaunchShape",

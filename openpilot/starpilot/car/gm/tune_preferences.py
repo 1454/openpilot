@@ -145,6 +145,28 @@ class Gm1500TunePreference:
     return self.enabled
 
 
+class StopHoldTestPreference:
+  """Card-side Stop Hold Test switch. Off, unread or SafeMode keeps the normal stop."""
+
+  def __init__(self, params):
+    self.params = params
+    self.read_ns = 0
+    self.enabled = False
+
+  def update(self, now_ns):
+    if type(now_ns) is not int or now_ns <= 0 or self.params is None or now_ns < self.read_ns:
+      self.read_ns, self.enabled = 0, False
+    elif self.read_ns == 0 or now_ns - self.read_ns >= 1_000_000_000:
+      self.read_ns = now_ns
+      try:
+        raw, readable = read_saved(self.params, "StopHoldTest", 8)
+        safe, safe_readable = read_saved(self.params, "SafeMode", 8)
+        self.enabled = bool(readable and raw == b"1" and safe_readable and safe in (None, b"0"))
+      except (OSError, RuntimeError, TypeError, ValueError):
+        self.enabled = False
+    return self.enabled
+
+
 class CoastToLeadPreference:
   """Card-side copy of the Coast to Lead switch: light slowing uses the engine first. Unread or SafeMode is off."""
 
