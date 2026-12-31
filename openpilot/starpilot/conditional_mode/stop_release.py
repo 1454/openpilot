@@ -14,6 +14,9 @@ CLEAR_DWELL_NS = 500_000_000
 MIN_TURN_PATH_M = 45.0
 MIN_TURN_FORWARD_M = 36.0
 MIN_TURN_LEAD_GAP_M = 4.0
+RESUME_PRESS_NS = 1_000_000_000
+RESUME_LEAD_SPEED_MPS = 0.6
+RESUME_LEAD_GAP_M = 4.0
 
 
 def _supported(cp):
@@ -25,6 +28,25 @@ def _supported(cp):
 
 def owner_for(cp):
   return StoppedLeadRelease() if _supported(cp) else None
+
+
+def resume_clears_stop(sm, planner, press_ns, now_ns):
+  """A fresh RES press ends a held stop once the car ahead is moving away.
+
+  The press only lifts the hold. The plan, the model and any forced stop must already agree to go,
+  so it cannot start toward a car that is still standing or go against a stop the model still sees.
+  """
+  try:
+    car, action, radar, force = sm['carState'], sm['modelV2'].action, sm['radarState'], planner.force_stop_plan
+    leads = [lead for lead in (radar.leadOne, radar.leadTwo) if lead.present]
+    return bool(0 < press_ns <= now_ns <= press_ns + RESUME_PRESS_NS and radar.leadOne.present and
+                car.standstill and not car.brakePressed and not car.gasPressed and
+                not action.shouldStop and action.desiredAcceleration > 0. and
+                not planner.output_should_stop and planner.output_a_target > 0. and
+                not force.forcing and not force.should_stop and
+                all(lead.vLead >= RESUME_LEAD_SPEED_MPS and lead.dRel >= RESUME_LEAD_GAP_M and lead.aLeadK > -.5 for lead in leads))
+  except (AttributeError, KeyError, TypeError, ValueError):
+    return False
 
 
 class StoppedLeadRelease:

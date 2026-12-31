@@ -64,7 +64,8 @@ class StopResume:
     return True
 
 
-def collect_resume(owner: StopResume, socket, receive, *, now_ns: int, drive_id: int, receive_clock=None):
+def collect_resume(owner: StopResume, socket, receive, *, now_ns: int, drive_id: int, receive_clock=None, observer: StopResume | None = None):
+  # observer sees the same presses, and no stop owner consumes or resets them.
   # Normally five 100 Hz messages arrive per model tick. A backlog cannot
   # turn old presses into a new driver override or monopolize plannerd.
   for _ in range(32):
@@ -74,6 +75,8 @@ def collect_resume(owner: StopResume, socket, receive, *, now_ns: int, drive_id:
     try:
       received_ns = receive_clock() if receive_clock is not None else now_ns
       owner.observe(event, now_ns=received_ns, drive_id=drive_id)
+      if observer is not None:
+        observer.observe(event, now_ns=received_ns, drive_id=drive_id)
     except (AttributeError, KeyError, TypeError, ValueError, OverflowError, RuntimeError):
       owner.reset()
       return

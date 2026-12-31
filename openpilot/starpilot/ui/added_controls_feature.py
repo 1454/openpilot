@@ -30,6 +30,7 @@ TOGGLE_KEYS = (
   "LeadResponsiveMotion",
   "CoastToLead",
   "SkipFalseStops",
+  "ResumeClearsStop",
   "LaunchShape",
   "E2ESlowingAssist",
   "E2ESlowingAcceptedSpeed",
@@ -331,6 +332,14 @@ class AddedControlsFeature:
         allowed,
         ("Keep going when the driving model only hesitates, like next to stopped cars in another lane. A stopping point that keeps moving "
          "ahead no longer counts as a stop. Signs, bends, cars ahead and close stops work as before. A light can count up to a second later."),
+      ),
+      self._bool_row(
+        "ResumeClearsStop",
+        "Resume Clears a Held Stop",
+        True,
+        allowed,
+        ("Resume gets the truck going when it is held at a light and the car ahead is already moving away. It needs your press each time and does "
+         "nothing while the car ahead is standing or the driving model still sees a stop. Check the light first: the car ahead may only have turned."),
       ),
       self._bool_row(
         "LaunchShape",

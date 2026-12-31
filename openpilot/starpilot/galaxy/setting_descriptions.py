@@ -244,6 +244,9 @@ DESCRIPTIONS = {
   'SkipFalseStops': ('Keeps going when the driving model only hesitates, like next to stopped cars in another lane. A real stop stays in one place on '
                      'the road, so a stopping point that keeps moving ahead no longer counts. Signs, bends, cars ahead and close stops work as before. '
                      'A light can count up to about a second later.'),
+  'ResumeClearsStop': ('Resume gets the truck going when it is held at a light and the car ahead is already moving away. It needs your press each time. '
+                       'It does nothing while the car ahead is standing or the driving model still sees a stop. The light may still be red if the '
+                       'car ahead only turned, so check before you press.'),
   'LaunchShape': ('Pulls at one steady rate from a stop to 20 mph, then softer from about 24 mph up. The steady pull waits for the driving model to go, '
                   'eases in turns and keeps the gap to the car ahead. Off goes back to your acceleration profile.'),
   'LaunchShapeLow': 'Sets how hard it pulls from a stop to 20 mph while Firm Launch, Soft Cruise is on.',
